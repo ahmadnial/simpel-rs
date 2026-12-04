@@ -1,5 +1,6 @@
 import './document-preview';
 import './bootstrap';
+import './dashboard';
 
 import TomSelect from 'tom-select';
 import 'tom-select/dist/css/tom-select.default.css';

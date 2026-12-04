@@ -9,7 +9,10 @@ use App\Models\DocumentType;
 use App\Models\DocumentVersion;
 use App\Models\Unit;
 use App\Models\User;
+use App\Models\WorkflowStep;
+use App\Models\WorkflowTemplate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class TandaTanganHistoryTest extends TestCase
@@ -109,6 +112,61 @@ class TandaTanganHistoryTest extends TestCase
             ->assertSee('Sasaran Filter Khusus')
             ->assertDontSee('Dokumen Lain')
             ->assertSee('name="tab" value="riwayat"', false);
+    }
+
+    public function test_unit_filter_groups_duplicate_names_and_known_aliases_across_queue_and_history(): void
+    {
+        $gizi = Unit::create(['nama' => 'Instalasi Gizi', 'kode' => 'GZ']);
+        $legacyGizi = Unit::create(['nama' => ' INSTALASI  GIZI ', 'kode' => 'IG', 'is_active' => false]);
+        $kebidanan = Unit::create(['nama' => 'Instalasi Kebidanan dan Kandungan', 'kode' => 'IKK']);
+        $legacyKebidanan = Unit::create(['nama' => 'Instalasi Kandungan dan Kebidanan', 'kode' => 'BID']);
+        $type = DocumentType::create([
+            'nama' => 'Pedoman', 'kode' => 'PED', 'singkatan' => 'PED',
+            'format_nomor' => '{urut}/PED/{tahun}', 'urutan' => 1,
+        ]);
+        $workflow = WorkflowTemplate::create(['nama' => 'Pengesahan', 'document_type_id' => $type->id]);
+        WorkflowStep::create([
+            'workflow_template_id' => $workflow->id, 'urutan' => 1, 'nama_tahap' => 'Pengesahan',
+            'tipe' => 'penandatangan', 'role_nama' => 'penandatangan',
+        ]);
+        $signer = User::factory()->create();
+        $signer->assignRole(Role::create(['name' => 'penandatangan']));
+        $proposer = User::factory()->create();
+
+        foreach ([$gizi, $legacyGizi, $kebidanan, $legacyKebidanan] as $unit) {
+            $document = $this->makeDocument('Pedoman '.$unit->kode, $type, $unit, $proposer, Document::STATUS_MENUNGGU_TTD);
+            $document->update(['workflow_template_id' => $workflow->id]);
+            AuditLog::create([
+                'user_id' => $signer->id, 'aksi' => 'tolak_ttd',
+                'model_type' => Document::class, 'model_id' => $document->id,
+            ]);
+        }
+
+        $this->actingAs($signer)->get(route('ttd.index'))
+            ->assertOk()
+            ->assertViewHas('units', fn ($units) => $units->pluck('name')->all() === [
+                'Instalasi Gizi',
+                'Instalasi Kebidanan dan Kandungan',
+            ]);
+
+        $headers = ['X-Signing-Fragment' => 'results'];
+        $this->get(route('ttd.index', ['unit_id' => $legacyGizi->id]), $headers)
+            ->assertOk()
+            ->assertViewIs('tanda-tangan.results')
+            ->assertViewHas('queueTotal', 2)
+            ->assertViewHas('historyTotal', 2)
+            ->assertSee('Pedoman GZ')
+            ->assertSee('Pedoman IG')
+            ->assertDontSee('Pedoman IKK')
+            ->assertSee('data-unit-id="'.$gizi->id.'"', false)
+            ->assertDontSee('id="signing-unit"', false);
+
+        $this->get(route('ttd.index', ['tab' => 'riwayat', 'unit_id' => $legacyKebidanan->id]), $headers)
+            ->assertOk()
+            ->assertViewHas('historyTotal', 2)
+            ->assertSee('Pedoman IKK')
+            ->assertSee('Pedoman BID')
+            ->assertDontSee('Pedoman GZ');
     }
 
     private function makeDocument(

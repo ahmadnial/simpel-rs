@@ -1,0 +1,45 @@
+.signature-history-tabs { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; margin-bottom:var(--space-4); }
+.signature-history-tab { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px; border:1px solid #dbe3ee; border-radius:10px; background:var(--bg-card, #fff); color:var(--text-secondary); text-decoration:none; font-weight:700; }
+.signature-history-tab strong { display:inline-flex; min-width:30px; height:30px; padding:0 8px; align-items:center; justify-content:center; border-radius:999px; background:#eef2f7; color:#475569; }
+.signature-history-tab.is-active { border-color:var(--primary, #2563eb); box-shadow:0 0 0 2px rgba(37, 99, 235, .1); color:var(--primary, #2563eb); }
+.signature-history-tab.is-active strong { background:#dbeafe; color:#1d4ed8; }
+.signature-history-summary { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; margin-bottom:var(--space-4); }
+.signature-history-summary-item { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:5px 12px; padding:14px 16px; border:1px solid #e2e8f0; border-radius:10px; background:var(--bg-card, #fff); }
+.signature-history-summary-item strong { justify-self:end; font-size:1.35rem; color:var(--text-primary); }
+.signature-history-summary-item small { grid-column:1 / -1; color:var(--text-muted); }
+.signature-history-help { margin:5px 0 0; color:var(--text-muted); font-size:.78rem; font-weight:400; }
+.signature-history-document-meta, .signature-history-muted { margin-top:4px; color:var(--text-muted); font-size:.76rem; }
+.signature-history-current-status { margin-top:8px; color:var(--text-muted); font-size:.74rem; white-space:nowrap; }
+.signature-history-current-status .badge { margin-left:3px; }
+.signature-history-note { display:block; max-width:320px; white-space:normal; color:var(--text-secondary); }
+@media (max-width: 640px) {
+    .signature-history-tabs, .signature-history-summary { grid-template-columns:1fr; }
+}
+.signature-filter-card { margin-bottom: var(--space-3); }
+.signature-filter-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr) auto;
+    align-items: end;
+    gap: var(--space-3);
+}
+.signature-filter-form .form-control,
+.signature-filter-actions .btn { min-height: 42px; }
+.signature-filter-actions { display: flex; gap: var(--space-2); }
+.signature-filter-actions [hidden] { display: none; }
+.signature-filter-feedback {
+    color: var(--text-secondary);
+    font-size: .875rem;
+}
+.signature-filter-feedback:not(:empty) { margin-bottom: var(--space-3); }
+[data-signing-queue] [data-live-results] { scroll-margin: 5rem 0 0; }
+[data-signing-queue] [data-live-results][aria-busy="true"] { opacity: .65; }
+.signature-page-links { margin-top: var(--space-4); }
+
+@media (max-width: 1000px) {
+    .signature-filter-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 600px) {
+    .signature-filter-form { grid-template-columns: minmax(0, 1fr); }
+}
+

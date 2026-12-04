@@ -2,6 +2,34 @@
 
 @section('title', $document->judul)
 
+@push('styles')
+    <style>
+        .page-header.document-detail-header {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: var(--space-4);
+        }
+
+        .document-detail-header > :first-child {
+            flex: 1 1 20rem;
+            min-width: 0;
+        }
+
+        .document-detail-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: var(--space-2);
+        }
+
+        .page-header .document-detail-actions .btn-sm {
+            width: auto;
+        }
+    </style>
+@endpush
+
 @section('breadcrumb')
     <span class="breadcrumb-separator">/</span>
     <a href="{{ route('dokumen.index') }}" style="color:var(--text-muted)">Dokumen Saya</a>
@@ -16,7 +44,7 @@
     </div>
 @endif
 
-<div class="page-header" style="display:flex; align-items:flex-start; justify-content:space-between; gap: var(--space-4)">
+<div class="page-header document-detail-header">
     <div>
         <div style="display:flex; align-items:center; gap: var(--space-3); margin-bottom: var(--space-2)">
             <span class="badge badge-indigo" style="font-size:0.8rem">{{ $document->documentType->nama }}</span>
@@ -48,7 +76,7 @@
         @endif
     </div>
 
-    <div style="display:flex; gap: var(--space-2)">
+    <div class="document-detail-actions">
         @if($document->currentVersion && in_array($document->status, [\App\Models\Document::STATUS_DITANDATANGANI, \App\Models\Document::STATUS_DIPUBLIKASIKAN, \App\Models\Document::STATUS_DIARSIPKAN]))
             <a href="{{ route('dokumen.download-pdf', $document) }}" class="btn btn-primary">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6"/><path d="m9 15 3 3 3-3"/></svg>
@@ -57,17 +85,24 @@
         @endif
 
         @can('update', $document)
-            @if(config('onlyoffice.enabled', false))
-            <a href="{{ route('onlyoffice.editor', $document) }}" class="btn btn-warning" title="Sunting naskah langsung">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                Text Editor
-            </a>
+            @if($document->currentVersion)
+                @if(config('onlyoffice.enabled') && filled(config('onlyoffice.jwt_secret')))
+                    <a class="btn btn-secondary btn-sm" href="{{ route('onlyoffice.editor', $document) }}">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 4 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg>
+                        Edit naskah
+                    </a>
+                @else
+                    <button type="button" class="btn btn-secondary btn-sm" disabled>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 4 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg>
+                        Edit naskah
+                    </button>
+                @endif
             @endif
-            <a class="btn btn-secondary" href="#unggah-perbaikan">
+            <a class="btn btn-secondary btn-sm" href="#unggah-perbaikan">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 Upload ulang
             </a>
-            <a class="btn btn-primary" href="#pengajuan-dokumen">
+            <a class="btn btn-primary btn-sm" href="#pengajuan-dokumen">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
                 Ajukan ke Verifikator
             </a>

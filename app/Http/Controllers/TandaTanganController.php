@@ -6,11 +6,11 @@ use App\Models\Document;
 use App\Models\DocumentType;
 use App\Models\DocumentVerification;
 use App\Models\SigningCeremony;
-use App\Models\Unit;
 use App\Services\DocumentService;
+use App\Services\SigningHistory;
 use App\Services\SigningOtpService;
+use App\Services\UnitDirectory;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -28,119 +28,105 @@ class TandaTanganController extends Controller
         $this->documentService = $documentService;
     }
 
-    public function index(Request $request)
+    public function index(Request $request, SigningHistory $signingHistory, UnitDirectory $directory)
     {
-        $user = auth()->user();
+        $user = $request->user();
         $activeTab = $request->string('tab')->toString() === 'riwayat' ? 'riwayat' : 'antrian';
+        $partial = $request->header('X-Signing-Fragment') === 'results';
+        $requestedUnit = max(0, $request->integer('unit_id'));
+        $unitGroups = $requestedUnit || ! $partial ? $directory->groups() : collect();
+        $unit = $requestedUnit ? $unitGroups->first(fn ($group) => $group['ids']->contains($requestedUnit)) : null;
+        $type = max(0, $request->integer('document_type_id'));
+        $search = Str::limit(trim($request->string('search')->toString()), 200, '');
+        $filters = array_filter([
+            'tab' => $activeTab,
+            'document_type_id' => $type,
+            'unit_id' => $unit['id'] ?? $requestedUnit,
+            'search' => $search,
+        ], fn ($value) => $value !== 0 && $value !== '');
+        $hasFilters = count($filters) > 1;
 
-        // Roles yang dimiliki (termasuk delegasi Plt/Plh)
         $signerRoles = $user->getRoleNames()->toArray();
-        if ($delegated = $user->activeDelegation()) {
-            if ($delegated->pejabat) {
-                $signerRoles = array_unique(array_merge($signerRoles, $delegated->pejabat->getRoleNames()->toArray()));
+        if ($principal = $user->activeDelegation()?->pejabat) {
+            $signerRoles = array_unique(array_merge($signerRoles, $principal->getRoleNames()->toArray()));
+        }
+
+        $queue = Document::where('status', Document::STATUS_MENUNGGU_TTD)
+            ->whereHas('workflowTemplate.steps', fn ($query) => $query
+                ->where('tipe', 'penandatangan')->whereIn('role_nama', $signerRoles));
+        $historyQuery = $signingHistory->eventsFor($user->id)->select('signing_history.*');
+
+        foreach ([$queue, $historyQuery] as $query) {
+            if ($type) {
+                $query->where('documents.document_type_id', $type);
+            }
+
+            if ($requestedUnit) {
+                $query->whereIn('documents.unit_id', $unit['ids'] ?? [$requestedUnit]);
+            }
+
+            if ($search !== '') {
+                $pattern = '%'.$search.'%';
+                $query->where(fn ($query) => $query
+                    ->where('documents.judul', 'like', $pattern)
+                    ->orWhere('documents.nomor_surat', 'like', $pattern)
+                    ->orWhereExists(fn ($proposer) => $proposer->selectRaw('1')->from('users')
+                        ->whereColumn('users.id', 'documents.pengusul_id')
+                        ->where('users.name', 'like', $pattern)));
             }
         }
 
-        $antrianQuery = Document::where('status', Document::STATUS_MENUNGGU_TTD)
-            ->with(['documentType', 'unit', 'pengusul', 'currentVersion']);
+        if ($activeTab === 'antrian') {
+            $antrian = $queue->with(['documentType', 'unit', 'pengusul'])
+                ->latest('documents.created_at')->orderByDesc('documents.id')
+                ->paginate(10, ['*'], 'antrian_page')->appends($filters);
+            $queueTotal = $antrian->total();
+            $historyTotal = $historyQuery->count();
+            $data = compact('antrian');
+        } else {
+            $queueTotal = $queue->count();
+            $historyCounts = (clone $historyQuery)->select('signing_history.event_type')
+                ->selectRaw('COUNT(*) AS total')
+                ->groupBy('signing_history.event_type')
+                ->pluck('total', 'event_type');
+            $historyTotal = (int) $historyCounts->sum();
+            $history = $historyQuery
+                ->orderByDesc('signing_history.event_at')
+                ->orderByDesc('signing_history.event_id')
+                ->orderBy('signing_history.event_type')
+                ->paginate(10, ['*'], 'riwayat_page', total: $historyTotal)
+                ->appends($filters);
 
-        $antrianQuery->whereHas('workflowTemplate.steps', function ($q) use ($signerRoles) {
-            $q->where('tipe', 'penandatangan')->whereIn('role_nama', $signerRoles);
-        });
+            if ($history->isNotEmpty()) {
+                $documents = Document::withTrashed()->with(['documentType', 'unit', 'pengusul', 'signature'])
+                    ->whereKey($history->getCollection()->pluck('document_id')->unique()->all())
+                    ->get()->keyBy('id');
 
-        // Filter Jenis Naskah / Klasifikasi Dokumen
-        if ($request->filled('document_type_id')) {
-            $antrianQuery->where('document_type_id', $request->document_type_id);
+                $history->through(function ($event) use ($documents) {
+                    $event->document = $documents->get($event->document_id);
+                    $event->note = $event->event_type === 'returned'
+                        ? preg_replace('/^Dikembalikan penandatangan:\s*/u', '', (string) $event->note)
+                        : null;
+
+                    return $event;
+                });
+            }
+
+            $data = compact('history', 'historyCounts');
         }
 
-        // Filter Unit Kerja / Instalasi
-        if ($request->filled('unit_id')) {
-            $antrianQuery->where('unit_id', $request->unit_id);
+        $data += compact('activeTab', 'filters', 'hasFilters', 'queueTotal', 'historyTotal');
+        if (! $partial) {
+            $data['documentTypes'] = DocumentType::orderBy('nama')->get(['id', 'nama']);
+            $data['units'] = $unitGroups;
         }
 
-        // Filter Search Keyword
-        if ($request->filled('search')) {
-            $search = $request->search;
-            $antrianQuery->where(function ($q) use ($search) {
-                $q->where('judul', 'like', "%{$search}%")
-                    ->orWhere('nomor_surat', 'like', "%{$search}%")
-                    ->orWhereHas('pengusul', function ($pu) use ($search) {
-                        $pu->where('name', 'like', "%{$search}%");
-                    });
-            });
-        }
+        $response = response()->view($partial ? 'tanda-tangan.results' : 'tanda-tangan.index', $data, 200, [
+            'Cache-Control' => 'private, no-store',
+        ]);
+        $response->setVary('X-Signing-Fragment', false);
 
-        $antrian = $antrianQuery->latest()->paginate(10, ['*'], 'antrian_page')->withQueryString();
-
-        // Riwayat keputusan bersumber dari rekaman peristiwa, bukan status dokumen saat ini.
-        // Status dokumen dapat berubah setelah diteruskan atau dikembalikan, sedangkan kedua
-        // sumber di bawah tetap menunjukkan keputusan yang benar-benar dibuat oleh akun ini.
-        $signedEvents = DB::table('document_signatures')
-            ->where('penandatangan_id', $user->id)
-            ->selectRaw("'signed' as event_type, id as event_id, document_id, ditandatangani_at as event_at, NULL as note");
-
-        $returnedEvents = DB::table('audit_logs')
-            ->where('user_id', $user->id)
-            ->where('aksi', 'tolak_ttd')
-            ->where('model_type', Document::class)
-            ->selectRaw("'returned' as event_type, id as event_id, model_id as document_id, created_at as event_at, deskripsi as note");
-
-        $historyQuery = DB::query()
-            ->fromSub($signedEvents->unionAll($returnedEvents), 'signing_history')
-            ->join('documents', 'documents.id', '=', 'signing_history.document_id')
-            ->leftJoin('users as proposers', 'proposers.id', '=', 'documents.pengusul_id')
-            ->select('signing_history.*');
-
-        if ($request->filled('document_type_id')) {
-            $historyQuery->where('documents.document_type_id', $request->integer('document_type_id'));
-        }
-
-        if ($request->filled('unit_id')) {
-            $historyQuery->where('documents.unit_id', $request->integer('unit_id'));
-        }
-
-        if ($request->filled('search')) {
-            $search = $request->string('search')->toString();
-            $historyQuery->where(function ($query) use ($search) {
-                $query->where('documents.judul', 'like', "%{$search}%")
-                    ->orWhere('documents.nomor_surat', 'like', "%{$search}%")
-                    ->orWhere('proposers.name', 'like', "%{$search}%");
-            });
-        }
-
-        $historyCounts = [
-            'signed' => (clone $historyQuery)->where('signing_history.event_type', 'signed')->count(),
-            'returned' => (clone $historyQuery)->where('signing_history.event_type', 'returned')->count(),
-        ];
-
-        $history = $historyQuery
-            ->orderByDesc('signing_history.event_at')
-            ->orderByDesc('signing_history.event_id')
-            ->paginate(10, ['*'], 'riwayat_page')
-            ->withQueryString();
-
-        $historyDocuments = Document::withTrashed()
-            ->with(['documentType', 'unit', 'pengusul', 'signature'])
-            ->whereIn('id', $history->getCollection()->pluck('document_id')->unique())
-            ->get()
-            ->keyBy('id');
-
-        $history->setCollection($history->getCollection()->map(function ($event) use ($historyDocuments) {
-            $event->document = $historyDocuments->get($event->document_id);
-            $event->note = $event->event_type === 'returned'
-                ? preg_replace('/^Dikembalikan penandatangan:\s*/u', '', (string) $event->note)
-                : null;
-
-            return $event;
-        }));
-
-        // Data Master untuk Filter Dropdown
-        $documentTypes = DocumentType::orderBy('nama')->get();
-        $units = Unit::orderBy('nama')->get();
-
-        return view('tanda-tangan.index', compact(
-            'activeTab', 'antrian', 'history', 'historyCounts', 'documentTypes', 'units'
-        ));
+        return $response;
     }
 
     public function show(Request $request, Document $document)

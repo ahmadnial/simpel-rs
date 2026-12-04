@@ -20,7 +20,7 @@
             <span class="badge badge-indigo">Versi v{{ $version->versi }}</span>
         </div>
         <h1 class="page-title">{{ $document->judul }}</h1>
-        <p class="page-subtitle">Sunting naskah Word langsung dan simpan perubahan</p>
+        <p class="page-subtitle">{{ $onlyofficeConfig['editorConfig']['mode'] === 'edit' ? 'Sunting naskah Word langsung dan simpan perubahan' : 'Lihat naskah Word' }}</p>
     </div>
     <div style="display:flex; gap:10px">
         <a href="{{ route('dokumen.show', $document) }}" class="btn btn-secondary">
@@ -37,9 +37,11 @@
             <span id="status-indicator" style="width:10px; height:10px; border-radius:50%; background:#eab308; display:inline-block"></span>
             <strong>Layanan Text Editor</strong>
         </div>
-        <div style="color:var(--text-muted); font-size:0.78rem">
-            Perubahan dokumen disimpan otomatis di SIMPEL-RS. Versi baru dibuat untuk perbaikan setelah dokumen dikembalikan oleh verifikator.
-        </div>
+        @if($onlyofficeConfig['editorConfig']['mode'] === 'edit')
+            <div style="color:var(--text-muted); font-size:0.78rem">
+                Klik Simpan di editor, lalu kembali ke detail dan periksa pratinjau terbaru sebelum mengajukan dokumen.
+            </div>
+        @endif
     </div>
 
     {{-- OnlyOffice Container --}}

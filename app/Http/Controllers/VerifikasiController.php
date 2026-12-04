@@ -4,9 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\DocumentType;
 use App\Models\DocumentVerification;
-use App\Models\Unit;
 use App\Services\DocumentService;
+use App\Services\UnitDirectory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 
 class VerifikasiController extends Controller
 {
@@ -17,65 +20,128 @@ class VerifikasiController extends Controller
         $this->documentService = $documentService;
     }
 
-    public function index(Request $request)
+    private const HISTORY_STATUSES = [
+        DocumentVerification::STATUS_DISETUJUI => 'Disetujui',
+        DocumentVerification::STATUS_REVISI => 'Minta Revisi',
+        DocumentVerification::STATUS_DIKEMBALIKAN => 'Ke Level Sebelumnya',
+        DocumentVerification::STATUS_DIBATALKAN => 'Penugasan Ditutup',
+        DocumentVerification::STATUS_DITOLAK => 'Ditolak',
+    ];
+
+    public function index(Request $request, UnitDirectory $directory)
     {
-        $user = auth()->user();
-
-        // Ambil antrian untuk user ini atau pejabat yang di-delegasikan (Plt/Plh)
+        $user = $request->user();
         $pejabatIds = [$user->id];
-        if ($user->activeDelegation()) {
-            $pejabatIds[] = $user->activeDelegation()->pejabat_id;
+        if ($delegation = $user->activeDelegation()) {
+            $pejabatIds[] = $delegation->pejabat_id;
         }
 
-        $antrianQuery = DocumentVerification::actionable((int) $user->id)
-            ->with(['document.documentType', 'document.pengusul', 'document.unit'])
-            ->whereIn('verifikator_id', $pejabatIds);
+        $fragment = $request->header('X-Verification-Fragment');
+        $loadQueue = $fragment !== 'history';
+        $loadHistory = $fragment !== 'queue';
+        $fullPage = $loadQueue && $loadHistory;
+        $needsUnits = $fullPage
+            || ($loadQueue && $request->integer('unit_id') > 0)
+            || ($loadHistory && $request->integer('riwayat_unit_id') > 0);
+        $units = $needsUnits ? $directory->groups() : collect();
+        $queueFilters = $this->filters($request, '', $units);
+        $historyFilters = $this->filters($request, 'riwayat_', $units);
+        $sort = $request->query('sort') === 'terdahulu' ? 'terdahulu' : 'terbaru';
+        $requestedStatus = $request->string('riwayat_status')->toString();
+        $historyStatus = isset(self::HISTORY_STATUSES[$requestedStatus]) ? $requestedStatus : '';
 
-        // Filter Jenis Naskah / Klasifikasi Dokumen
-        if ($request->filled('document_type_id')) {
-            $antrianQuery->whereHas('document', function ($q) use ($request) {
-                $q->where('document_type_id', $request->document_type_id);
-            });
+        $queueParams = $queueFilters['params'] + ($sort === 'terdahulu' ? ['sort' => $sort] : []);
+        $historyParams = $historyFilters['params'] + ($historyStatus !== '' ? ['riwayat_status' => $historyStatus] : []);
+        $params = $queueParams + $historyParams;
+        $queuePage = $request->integer('page');
+        $historyPage = $request->integer('riwayat_page');
+        $data = compact('queueFilters', 'historyFilters', 'sort', 'historyStatus', 'queueParams', 'historyParams', 'queuePage', 'historyPage');
+
+        if ($loadQueue) {
+            $query = DocumentVerification::actionable((int) $user->id)
+                ->whereIn('document_verifications.verifikator_id', $pejabatIds)
+                ->join('documents as submissions', 'submissions.id', '=', 'document_verifications.document_id')
+                ->select('document_verifications.*')
+                ->with(['document.documentType', 'document.pengusul', 'document.unit']);
+            $this->filterDocuments($query, $queueFilters);
+            $direction = $sort === 'terdahulu' ? 'asc' : 'desc';
+            $data['antrian'] = $query
+                ->orderByRaw("COALESCE(submissions.diajukan_at, document_verifications.created_at) {$direction}")
+                ->orderBy('document_verifications.id', $direction)
+                ->paginate(10)
+                ->appends($params + ($historyPage > 1 ? ['riwayat_page' => $historyPage] : []));
         }
 
-        // Filter Unit Kerja / Instalasi
-        if ($request->filled('unit_id')) {
-            $antrianQuery->whereHas('document', function ($q) use ($request) {
-                $q->where('unit_id', $request->unit_id);
-            });
+        if ($loadHistory) {
+            $query = DocumentVerification::whereIn('verifikator_id', $pejabatIds)
+                ->where('status', '!=', DocumentVerification::STATUS_MENUNGGU)
+                ->with([
+                    'document.documentType', 'document.pengusul', 'document.unit',
+                    'verifikator', 'decisionMaker',
+                    'closingDecision.verifikator', 'closingDecision.decisionMaker',
+                ]);
+            $this->filterDocuments($query, $historyFilters);
+            $data['riwayat'] = $query->when($historyStatus !== '', fn (Builder $query) => $query->where('status', $historyStatus))
+                ->orderByRaw('COALESCE(document_verifications.direspon_at, document_verifications.direset_at, document_verifications.created_at) DESC')
+                ->orderByDesc('id')
+                ->paginate(10, ['*'], 'riwayat_page')
+                ->appends($params + ($queuePage > 1 ? ['page' => $queuePage] : []));
         }
 
-        // Filter Search Keyword
-        if ($request->filled('search')) {
-            $search = $request->search;
-            $antrianQuery->whereHas('document', function ($q) use ($search) {
-                $q->where('judul', 'like', "%{$search}%")
-                    ->orWhere('nomor_surat', 'like', "%{$search}%")
-                    ->orWhereHas('pengusul', function ($pu) use ($search) {
-                        $pu->where('name', 'like', "%{$search}%");
-                    });
-            });
+        if ($fullPage) {
+            $data['documentTypes'] = DocumentType::orderBy('nama')->get(['id', 'nama']);
+            $data['units'] = $units;
+            $data['historyStatuses'] = self::HISTORY_STATUSES;
         }
 
-        $antrian = $antrianQuery->latest()->paginate(10)->withQueryString();
+        $view = match ($fragment) {
+            'queue' => 'verifikasi.queue-results',
+            'history' => 'verifikasi.history-results',
+            default => 'verifikasi.index',
+        };
+        $response = response()->view($view, $data, 200, ['Cache-Control' => 'private, no-store']);
+        $response->setVary('X-Verification-Fragment', false);
 
-        // Data Master untuk Filter Dropdown
-        $documentTypes = DocumentType::orderBy('nama')->get();
-        $units = Unit::orderBy('nama')->get();
+        return $response;
+    }
 
-        $riwayatQuery = DocumentVerification::whereIn('verifikator_id', $pejabatIds)
-            ->where('status', '!=', DocumentVerification::STATUS_MENUNGGU)
-            ->with([
-                'document.documentType', 'document.pengusul', 'document.unit',
-                'verifikator', 'decisionMaker',
-                'closingDecision.verifikator', 'closingDecision.decisionMaker',
-            ])
-            ->orderByRaw('COALESCE(document_verifications.direspon_at, document_verifications.direset_at, document_verifications.created_at) DESC')
-            ->orderByDesc('id');
+    private function filters(Request $request, string $prefix, Collection $units): array
+    {
+        $type = max(0, $request->integer($prefix.'document_type_id'));
+        $unitId = max(0, $request->integer($prefix.'unit_id'));
+        $unit = $unitId ? $units->first(fn ($group) => $group['ids']->contains($unitId)) : null;
+        $search = Str::limit(trim($request->string($prefix.'search')->toString()), 200, '');
+        $unitIds = $unit['ids'] ?? ($unitId ? [$unitId] : []);
+        $params = array_filter([
+            $prefix.'document_type_id' => $type,
+            $prefix.'unit_id' => $unit['id'] ?? $unitId,
+            $prefix.'search' => $search,
+        ], fn ($value) => $value !== 0 && $value !== '');
 
-        $riwayat = $riwayatQuery->paginate(10, ['*'], 'riwayat_page')->withQueryString();
+        return compact('type', 'unitIds', 'search', 'params');
+    }
 
-        return view('verifikasi.index', compact('antrian', 'riwayat', 'documentTypes', 'units'));
+    private function filterDocuments(Builder $query, array $filters): void
+    {
+        if ($filters['params'] === []) {
+            return;
+        }
+
+        $query->whereHas('document', function (Builder $document) use ($filters) {
+            if ($filters['type']) {
+                $document->where('document_type_id', $filters['type']);
+            }
+            if (count($filters['unitIds'])) {
+                $document->whereIn('unit_id', $filters['unitIds']);
+            }
+            if ($filters['search'] !== '') {
+                $keyword = '%'.strtr($filters['search'], ['!' => '!!', '%' => '!%', '_' => '!_', '[' => '![']).'%';
+                $document->where(fn (Builder $match) => $match
+                    ->whereRaw("judul LIKE ? ESCAPE '!'", [$keyword])
+                    ->orWhereRaw("nomor_surat LIKE ? ESCAPE '!'", [$keyword])
+                    ->orWhereHas('pengusul', fn (Builder $proposer) => $proposer->whereRaw("name LIKE ? ESCAPE '!'", [$keyword])));
+            }
+        });
     }
 
     public function show(DocumentVerification $verification)

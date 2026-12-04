@@ -30,6 +30,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 class DocumentService
@@ -102,22 +103,22 @@ class DocumentService
     /**
      * Ganti berkas yang belum diajukan; buat versi baru untuk revisi versi yang sudah diperiksa.
      */
-    public function simpanVersi(Document $document, UploadedFile $file, ?string $catatan = null, ?int $uploadedById = null): DocumentVersion
+    public function simpanVersi(Document $document, UploadedFile $file, ?string $catatan = null, ?int $uploadedById = null, bool $fromOnlyOffice = false): DocumentVersion
     {
         $normalized = $this->wordDocumentNormalizer->normalize($file);
         try {
-            return $this->storeNormalizedVersion($document, $file, $normalized, $catatan, $uploadedById);
+            return $this->storeNormalizedVersion($document, $file, $normalized, $catatan, $uploadedById, $fromOnlyOffice);
         } finally {
             $this->wordDocumentNormalizer->cleanup($normalized['cleanup_dir']);
         }
     }
 
-    private function storeNormalizedVersion(Document $document, UploadedFile $file, array $normalized, ?string $catatan = null, ?int $uploadedById = null): DocumentVersion
+    private function storeNormalizedVersion(Document $document, UploadedFile $file, array $normalized, ?string $catatan = null, ?int $uploadedById = null, bool $fromOnlyOffice = false): DocumentVersion
     {
         $storageFile = $normalized['file'];
         $storedName = $normalized['stored_name'];
 
-        return DB::transaction(function () use ($document, $file, $storageFile, $storedName, $catatan, $uploadedById) {
+        return DB::transaction(function () use ($document, $file, $storageFile, $storedName, $catatan, $uploadedById, $fromOnlyOffice) {
             $lockedDocument = Document::whereKey($document->id)->lockForUpdate()->firstOrFail();
             abort_unless(
                 in_array($lockedDocument->status, [Document::STATUS_DRAFT, Document::STATUS_REVISI], true),
@@ -169,6 +170,10 @@ class DocumentService
                     $lockedDocument->versions()->update(['is_current' => false]);
                     $version = DocumentVersion::create($attributes);
                     AuditLog::catat('upload_versi', "Versi {$version->versi} diunggah untuk dokumen: {$document->judul}", $document);
+                }
+
+                if ($fromOnlyOffice) {
+                    AuditLog::catat('onlyoffice_save', 'Naskah disunting dan disimpan melalui Text Editor', $lockedDocument);
                 }
 
                 return $version;
@@ -1532,6 +1537,7 @@ class DocumentService
             $document = Document::whereKey($document->id)->lockForUpdate()->firstOrFail();
             abort_unless($document->status === Document::STATUS_DITANDATANGANI, 403, 'Hanya dokumen yang sudah ditandatangani yang dapat dipublikasikan.');
             $scope = $data['visibility_scope'] ?? ($document->is_rahasia ? 'terbatas' : 'internal');
+            $this->validateInternalPublication($document, $scope, $data);
 
             $document->update([
                 'status' => Document::STATUS_DIPUBLIKASIKAN,
@@ -1607,7 +1613,8 @@ class DocumentService
         return DB::transaction(function () use ($document, $data) {
             $document = Document::whereKey($document->id)->lockForUpdate()->firstOrFail();
             abort_unless($document->status === Document::STATUS_DITARIK, 403, 'Hanya dokumen yang berstatus ditarik yang dapat dipublikasikan ulang.');
-            $scope = $data['visibility_scope'] ?? $document->visibility_scope ?? 'internal';
+            $scope = $data['visibility_scope'] ?? $document->visibility_scope ?? ($document->is_rahasia ? 'terbatas' : 'internal');
+            $this->validateInternalPublication($document, $scope, $data);
 
             $document->update([
                 'status' => Document::STATUS_DIPUBLIKASIKAN,
@@ -1639,6 +1646,15 @@ class DocumentService
     {
         $user = auth()->user();
         abort_unless($user?->is_active && $user->can('dokumen.publikasi'), 403, 'Anda tidak memiliki wewenang publikasi dokumen.');
+    }
+
+    private function validateInternalPublication(Document $document, string $scope, array $data): void
+    {
+        if ($document->is_rahasia && $scope === 'internal' && ! in_array($data['confirm_internal'] ?? null, [true, 1, '1'], true)) {
+            throw ValidationException::withMessages([
+                'confirm_internal' => 'Konfirmasi akses untuk seluruh pegawai RS sebelum menerbitkan dokumen rahasia.',
+            ]);
+        }
     }
 
     /**

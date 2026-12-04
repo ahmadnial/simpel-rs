@@ -15,13 +15,7 @@
     <div>
         <div style="display:flex; align-items:center; gap: var(--space-3); margin-bottom: var(--space-2)">
             <span class="badge badge-indigo" style="font-size:0.8rem">{{ $document->documentType->nama }}</span>
-            @if($document->is_rahasia || $document->visibility_scope === 'terbatas')
-                <span class="badge badge-red">🔒 Rahasia / Terbatas</span>
-            @elseif($document->visibility_scope === 'unit')
-                <span class="badge badge-yellow">🏢 Internal Unit</span>
-            @else
-                <span class="badge badge-green">🌐 Publik Internal RS</span>
-            @endif
+            <x-archive-visibility-badge :scope="$document->visibility_scope" />
             <span class="badge badge-gray" style="font-family:monospace;">{{ $document->nomor_surat }}</span>
         </div>
         <div style="display:flex; align-items:center; gap:12px;">

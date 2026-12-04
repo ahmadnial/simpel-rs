@@ -59,6 +59,9 @@ Route::middleware(['auth'])->group(function () {
 
     // Dashboard
     Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/dashboard/rekap-pengesahan/unduh', [DashboardController::class, 'exportSigningReport'])
+        ->middleware('role:penandatangan')
+        ->name('dashboard.signing-report.export');
 
     // Dokumen
     Route::prefix('dokumen')->name('dokumen.')->group(function () {

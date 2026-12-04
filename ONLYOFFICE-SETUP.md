@@ -2,6 +2,8 @@
 
 Integrasi aplikasi sudah tersedia sebagai fitur **Text Editor**. Dokumen ini adalah runbook deployment; container, DNS, TLS, firewall, dan environment production tetap harus diterapkan operator server setelah backup dan change approval.
 
+Sebelum memperbarui instalasi yang sudah aktif, minta pengguna menyimpan dan menutup editor. Pastikan hasil edit sudah muncul di SIMPEL-RS. Jalankan `php artisan migrate` pada database target sebelum membuka sesi baru. Migrasi menambahkan kolom untuk menyimpan sesi Text Editor pada dokumen.
+
 ## Kontrak konfigurasi
 
 Laravel dan OnlyOffice Document Server harus memakai secret JWT yang sama.
@@ -38,6 +40,7 @@ Gunakan secret berbeda untuk lokal dan production.
 
    ```env
    APP_URL=http://host.docker.internal:8000
+   ONLYOFFICE_ENABLED=true
    ONLYOFFICE_URL=http://localhost:8080
    ONLYOFFICE_JWT_SECRET=<SECRET_LOKAL>
    ONLYOFFICE_ALLOWED_HOSTS=localhost
@@ -50,7 +53,10 @@ Gunakan secret berbeda untuk lokal dan production.
    JWT_SECRET=<SECRET_LOKAL>
    JWT_HEADER=Authorization
    JWT_IN_BODY=true
+   ALLOW_PRIVATE_IP_ADDRESS=true
    ```
+
+   Pengaturan akses IP privat ini untuk Document Server lokal yang mengakses Laravel melalui host Docker. Gunakan container lokal yang terisolasi, dengan port Document Server dipublikasikan hanya pada loopback.
 
 4. Jalankan Document Server:
 
@@ -59,14 +65,15 @@ Gunakan secret berbeda untuk lokal dan production.
      --name onlyoffice-documentserver \
      --restart always \
      --add-host host.docker.internal:host-gateway \
-     -p 8080:80 \
+     -p 127.0.0.1:8080:80 \
      --env-file onlyoffice.env \
      onlyoffice/documentserver
    ```
 
-5. Refresh konfigurasi Laravel:
+5. Jalankan migrasi dan refresh konfigurasi Laravel:
 
    ```bash
+   php artisan migrate
    php artisan optimize:clear
    ```
 
@@ -100,6 +107,7 @@ APP_ENV=production
 APP_DEBUG=false
 APP_URL=https://simpel.example.com
 
+ONLYOFFICE_ENABLED=true
 ONLYOFFICE_URL=https://office.example.com
 ONLYOFFICE_JWT_SECRET=<SECRET_PRODUCTION>
 ONLYOFFICE_ALLOWED_HOSTS=office.example.com
@@ -161,8 +169,10 @@ Perintah kedua wajib berhasil dari dalam container. Jika gagal, Text Editor tida
 - [ ] Pastikan `APP_URL` dapat diakses dari network container OnlyOffice.
 - [ ] Pastikan `office.example.com` resolve ke VPS dan TLS valid.
 - [ ] Pastikan firewall hanya membuka 80/443; port 8080 tetap loopback.
-- [ ] Uji membuka editor, menyimpan DOCX, dan menerima callback status 2/6.
-- [ ] Pastikan penyimpanan menghasilkan versi dokumen baru dan catatan “Disunting melalui Text Editor”.
+- [ ] Uji membuka editor, menyimpan DOCX, dan menerima callback status 6 saat klik Simpan serta status 2 setelah tab edit terakhir ditutup.
+- [ ] Buka tab kedua setelah klik Simpan dan pastikan tab kedua bergabung ke sesi yang sama. Tutup kedua tab, tunggu penyimpanan final, lalu buka kembali dan pastikan sesi baru memuat naskah terbaru.
+- [ ] Dari bagian atas detail draft atau revisi, klik **Edit naskah**, ubah format, klik Simpan, lalu periksa pratinjau terbaru di detail dokumen.
+- [ ] Pastikan penyimpanan mempertahankan nomor versi yang belum diperiksa dan membuat versi baru jika naskah sebelumnya sudah diperiksa. Riwayat periksa tetap merujuk ke versi sebelumnya.
 - [ ] Pastikan dokumen yang sudah diajukan tidak dapat menerima callback edit baru.
 - [ ] Periksa `docker logs onlyoffice-documentserver` dan log Laravel bila callback gagal.
 

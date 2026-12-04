@@ -2,106 +2,62 @@
 
 @section('title', 'Arsip Digital')
 
+@push('styles')
+    @vite('resources/js/archive.js')
+@endpush
+
 @section('breadcrumb')
-<span class="breadcrumb-separator">/</span>
-<span class="breadcrumb-current">Arsip Digital</span>
+    <span class="breadcrumb-separator">/</span>
+    <span class="breadcrumb-current">Arsip Digital</span>
 @endsection
 
 @section('content')
+<div class="archive-page" data-archive>
+    <header class="page-header">
+        <h1 class="page-title">Portal Arsip Dokumen RS Nur Rohmah</h1>
+        <p class="page-subtitle">Pencarian dan repositori seluruh dokumen resmi rumah sakit</p>
+    </header>
 
-<div class="page-header arsip-page-header">
-    <h1 class="page-title">Portal Arsip Dokumen RS Nur Rohmah</h1>
-    <p class="page-subtitle">Pencarian dan repositori seluruh dokumen resmi rumah sakit</p>
-</div>
-
-{{-- Search & Filter Bar --}}
-<div class="card" style="margin-bottom: var(--space-6)">
-    <form method="GET" action="{{ route('arsip.index') }}" class="filter-bar" style="margin-bottom:0">
-        <div class="search-bar" style="flex:1; min-width: 250px">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
-            <input type="text" name="search" value="{{ request('search') }}" placeholder="Cari judul, nomor surat, atau perihal...">
+    <form method="GET" action="{{ route('arsip.index') }}" class="card archive-filters" data-live-filters aria-label="Filter arsip">
+        <input type="hidden" name="tahun" value="{{ $filters['tahun'] ?? '' }}">
+        <div class="archive-search">
+            <label class="form-label" for="archive-search">Cari dokumen</label>
+            <div class="archive-search-input">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/>
+                </svg>
+                <input id="archive-search" type="search" name="search" class="form-control"
+                       value="{{ $filters['search'] ?? '' }}" maxlength="200" placeholder="Judul, nomor surat, atau perihal">
+            </div>
         </div>
 
-        <select name="document_type_id" class="form-control" style="width: auto" onchange="this.form.submit()">
-            <option value="">Semua Jenis Naskah</option>
-            @foreach($documentTypes as $t)
-            <option value="{{ $t->id }}" {{ request('document_type_id') == $t->id ? 'selected' : '' }}>{{ $t->nama }}</option>
-            @endforeach
-        </select>
-
-        <select name="unit_id" class="form-control" style="width: auto" onchange="this.form.submit()">
-            <option value="">Semua Unit / Instalasi</option>
-            @foreach($units as $u)
-            <option value="{{ $u->id }}" {{ request('unit_id') == $u->id ? 'selected' : '' }}>{{ $u->nama }}</option>
-            @endforeach
-        </select>
-
-        <button type="submit" class="btn btn-secondary">Cari</button>
-    </form>
-</div>
-
-<div class="card">
-    @if($documents->isEmpty())
-    <div class="empty-state">
-        <div class="empty-state-icon">📁</div>
-        <div class="empty-state-title">Arsip Tidak Ditemukan</div>
-        <div class="empty-state-text">Tidak ada dokumen resmi yang cocok dengan kriteria pencarian atau hak akses Anda.</div>
-    </div>
-    @else
-    <div class="table-wrapper">
-        <table>
-            <thead>
-                <tr>
-                    <th>Nomor Surat</th>
-                    <th>Judul Naskah</th>
-                    <th>Jenis</th>
-                    <th>Unit / Instalasi Pengusul</th>
-                    <th>Akses / Visibilitas</th>
-                    <th>Keabsahan</th>
-                    <th>Aksi</th>
-                </tr>
-            </thead>
-            <tbody>
-                @foreach($documents as $doc)
-                <tr>
-                    <td style="font-family:monospace; font-weight:700; color:var(--brand-300)">
-                        {{ $doc->nomor_surat ?? '-' }}
-                    </td>
-                    <td style="font-weight:600; color:var(--text-primary)">
-                        <a href="{{ route('arsip.show', $doc) }}" style="color:inherit; text-decoration:none">{{ $doc->judul }}</a>
-                    </td>
-                    <td><span class="badge badge-indigo">{{ $doc->documentType->singkatan }}</span></td>
-                    <td>{{ $doc->unit->nama }}</td>
-                    <td>
-                        @if($doc->visibility_scope === 'terbatas' || $doc->is_rahasia)
-                        <span class="badge badge-red">🔒 Rahasia / Terbatas</span>
-                        @elseif($doc->visibility_scope === 'unit')
-                        <span class="badge badge-yellow" title="{{ $doc->distributions->pluck('unit.nama')->implode(', ') }}">🏢 {{ $doc->distributions->count() }} Unit Terkait</span>
-                        @else
-                        <span class="badge badge-green">🌐 Publik Internal RS</span>
-                        @endif
-                    </td>
-                    <td>
-                        @if($doc->signature)
-                        <span class="badge badge-green">Pengesahan Internal (SHA-256)</span>
-                        @else
-                        <span class="badge badge-gray">Draft</span>
-                        @endif
-                    </td>
-                    <td>
-                        <a href="{{ route('arsip.show', $doc) }}" class="btn btn-secondary btn-sm">Lihat Detail</a>
-                    </td>
-                </tr>
+        <div>
+            <label class="form-label" for="archive-unit">Unit / Instalasi</label>
+            <select id="archive-unit" name="unit_id" class="form-control" data-placeholder="Semua unit / instalasi">
+                <option value="">Semua unit / instalasi</option>
+                @foreach($units as $unit)
+                    <option value="{{ $unit['id'] }}" @selected(($filters['unit_id'] ?? null) === $unit['id'])>{{ $unit['name'] }}</option>
                 @endforeach
-            </tbody>
-        </table>
-    </div>
+            </select>
+        </div>
 
-    <div style="margin-top: var(--space-4)">{{ $documents->withQueryString()->links() }}</div>
-    @endif
+        <div>
+            <label class="form-label" for="archive-type">Jenis naskah</label>
+            <select id="archive-type" name="document_type_id" class="form-control" data-placeholder="Semua jenis naskah">
+                <option value="">Semua jenis naskah</option>
+                @foreach($documentTypes as $type)
+                    <option value="{{ $type->id }}" @selected(($filters['document_type_id'] ?? null) === $type->id)>{{ $type->nama }}</option>
+                @endforeach
+            </select>
+        </div>
+
+        <div class="archive-filter-actions">
+            <a href="{{ route('arsip.index') }}" class="btn btn-secondary" data-live-reset @if($filters === []) hidden @endif>Reset filter</a>
+            <noscript><button type="submit" class="btn btn-primary">Terapkan filter</button></noscript>
+        </div>
+    </form>
+
+    <p class="archive-feedback" data-live-feedback role="status"></p>
+    @include('arsip.results')
 </div>
-
 @endsection

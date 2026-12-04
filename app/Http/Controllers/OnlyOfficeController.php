@@ -2,12 +2,12 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\AuditLog;
 use App\Models\Document;
+use App\Models\DocumentVersion;
 use App\Services\DocumentService;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -26,21 +26,30 @@ class OnlyOfficeController extends Controller
     public function editor(Request $request, Document $document)
     {
         Gate::authorize('view', $document);
-        abort_unless(config('onlyoffice.jwt_secret'), 503, 'Text Editor belum aman digunakan. Administrator harus mengatur JWT secret terlebih dahulu.');
-
-        $document->load(['currentVersion', 'documentType', 'unit', 'pengusul']);
-        $version = $document->currentVersion;
-
-        abort_unless($version, 404, 'File versi naskah tidak ditemukan.');
+        abort_unless(config('onlyoffice.enabled'), 503, 'Layanan Text Editor belum diaktifkan.');
+        $jwtSecret = config('onlyoffice.jwt_secret');
+        abort_unless($jwtSecret, 503, 'Text Editor belum aman digunakan. Administrator harus mengatur JWT secret terlebih dahulu.');
 
         $mode = $request->get('mode') === 'view' ? 'view' : 'edit';
         $user = auth()->user();
         if ($mode === 'edit') {
-            Gate::authorize('update', $document);
-        }
+            [$version, $documentKey] = DB::transaction(function () use ($document) {
+                $locked = Document::whereKey($document->id)->lockForUpdate()->firstOrFail();
+                Gate::authorize('update', $locked);
+                $version = $locked->currentVersion()->firstOrFail();
+                $sourceKey = $this->sourceKey($locked, $version);
 
-        // Unique document key for OnlyOffice caching
-        $documentKey = md5($document->id.'-'.$version->id.'-'.$version->updated_at->timestamp);
+                if (! $locked->onlyoffice_edit_key || $locked->onlyoffice_edit_finalized
+                    || $locked->onlyoffice_edit_source !== $sourceKey) {
+                    $this->saveEditingSession($locked, bin2hex(random_bytes(32)), $sourceKey, false);
+                }
+
+                return [$version, $locked->onlyoffice_edit_key];
+            });
+        } else {
+            $version = $document->currentVersion()->firstOrFail();
+            $documentKey = 'view-'.$this->sourceKey($document, $version);
+        }
 
         // Signed URL: route 'download' & 'callback' TIDAK memakai middleware 'auth' (Document Server
         // memanggilnya server-to-server tanpa cookie sesi), jadi 'download' diamankan lewat signature
@@ -48,14 +57,8 @@ class OnlyOfficeController extends Controller
         $downloadUrl = URL::temporarySignedRoute(
             'onlyoffice.download',
             now()->addMinutes((int) config('onlyoffice.download_url_ttl_minutes')),
-            [$document->id, $version->id]
+            ['document' => $document->id, 'version' => $version->id, 'source' => hash('sha256', $version->file_path)]
         );
-        $callbackUrl = URL::temporarySignedRoute(
-            'onlyoffice.callback',
-            now()->addMinutes((int) config('onlyoffice.callback_url_ttl_minutes')),
-            [$document->id]
-        );
-
         $onlyofficeConfig = [
             'documentType' => 'word',
             'document' => [
@@ -64,7 +67,7 @@ class OnlyOfficeController extends Controller
                 'title' => $document->judul.'.docx',
                 'url' => $downloadUrl,
                 'permissions' => [
-                    'edit' => $mode === 'edit' && ! $document->isLocked(),
+                    'edit' => $mode === 'edit',
                     'download' => true,
                     'print' => true,
                 ],
@@ -72,7 +75,6 @@ class OnlyOfficeController extends Controller
             'editorConfig' => [
                 'mode' => $mode,
                 'lang' => 'id',
-                'callbackUrl' => $callbackUrl,
                 'user' => [
                     'id' => (string) $user->id,
                     'name' => $user->name,
@@ -87,16 +89,27 @@ class OnlyOfficeController extends Controller
             ],
         ];
 
-        if ($jwtSecret = config('onlyoffice.jwt_secret')) {
-            $onlyofficeConfig['token'] = $this->signOnlyOfficeConfig($onlyofficeConfig, $jwtSecret);
+        if ($mode === 'edit') {
+            $onlyofficeConfig['editorConfig']['callbackUrl'] = URL::temporarySignedRoute(
+                'onlyoffice.callback',
+                now()->addMinutes((int) config('onlyoffice.callback_url_ttl_minutes')),
+                ['document' => $document->id, 'editor_key' => $documentKey]
+            );
         }
+
+        $onlyofficeConfig['token'] = $this->signOnlyOfficeConfig($onlyofficeConfig, $jwtSecret);
 
         return view('onlyoffice.editor', compact('document', 'version', 'onlyofficeConfig'));
     }
 
-    public function download(Document $document, $versionId)
+    public function download(Request $request, Document $document, $versionId)
     {
         $version = $document->versions()->findOrFail($versionId);
+        abort_if(
+            $request->query('source') !== null && $request->query('source') !== hash('sha256', $version->file_path),
+            409,
+            'Berkas telah berubah. Buka kembali Text Editor dari detail dokumen.'
+        );
         $path = $this->documentService->ensureDocxFileExists($document, $version);
 
         return response()->file($path, [
@@ -110,11 +123,15 @@ class OnlyOfficeController extends Controller
         // Route ini tidak dilindungi sesi login (dipanggil server-to-server oleh OnlyOffice
         // Document Server). Route memakai signed URL per sesi editor, lalu request callback
         // diverifikasi lagi dengan JWT Document Server sebelum hasil suntingan diproses.
-        abort_unless($this->verifyOnlyOfficeJwt($request), 403, 'Invalid OnlyOffice JWT signature.');
+        $payload = $this->verifiedCallbackPayload($request);
+        abort_unless($payload, 403, 'Invalid OnlyOffice JWT signature.');
 
-        // Konten yang sudah lolos verifikasi/TTE tidak boleh ditimpa lewat editor lagi.
-        // Sebelumnya tidak ada pengecekan status sama sekali di sini — hanya UI (permissions.edit
-        // di editor()) yang mencegahnya, dan itu bisa dilewati karena bukan enforcement server-side.
+        $status = $payload['status'];
+        if (! in_array($status, [2, 6], true)) {
+            return response()->json(['error' => 0]);
+        }
+
+        // Tolak penyimpanan setelah dokumen masuk alur verifikasi atau TTE.
         if ($document->isLocked()) {
             logger()->warning('OnlyOffice callback ditolak: dokumen terkunci.', [
                 'document_id' => $document->id,
@@ -124,74 +141,106 @@ class OnlyOfficeController extends Controller
             return response()->json(['error' => 1, 'message' => 'Dokumen terkunci, tidak dapat disimpan.']);
         }
 
-        $status = (int) $request->input('status');
-        $fileUrl = $request->input('url');
+        $editorKey = $payload['key'];
+        if ($editorKey !== $request->query('editor_key') || $editorKey !== $document->onlyoffice_edit_key) {
+            return response()->json(['error' => 1, 'message' => 'Sesi Text Editor sudah tidak berlaku.']);
+        }
+        if ($document->onlyoffice_edit_finalized) {
+            return response()->json(['error' => $status === 2 ? 0 : 1]);
+        }
 
-        if (($status === 2 || $status === 6) && (! $fileUrl || ! $this->isAllowedOnlyOfficeUrl($fileUrl))) {
+        $fileUrl = $payload['url'] ?? null;
+        if (! is_string($fileUrl) || ! $this->isAllowedOnlyOfficeUrl($fileUrl)) {
             return response()->json(['error' => 1, 'message' => 'URL sumber OnlyOffice tidak diizinkan.']);
         }
 
-        // Status 2 = Editing finished & saved, Status 6 = Force save
-        if (($status === 2 || $status === 6) && $fileUrl && $this->isAllowedOnlyOfficeUrl($fileUrl)) {
-            $callbackKey = null;
-            $tempPath = null;
-            try {
-                $response = Http::connectTimeout(5)
-                    ->timeout((int) config('onlyoffice.callback_timeout_seconds'))
-                    ->withOptions(['allow_redirects' => false])
-                    ->get($fileUrl);
-                abort_unless($response->successful(), 502, 'Text Editor belum dapat mengirim hasil penyuntingan.');
-                $body = $response->body();
-                abort_unless(strlen($body) <= (int) config('onlyoffice.max_document_kilobytes') * 1024, 422, 'Berkas hasil penyuntingan melebihi batas ukuran.');
-                abort_unless(str_starts_with($body, 'PK'), 422, 'Berkas hasil penyuntingan bukan DOCX yang valid.');
+        // Status 2 = final save, status 6 = force save.
+        $tempPath = null;
+        try {
+            $response = Http::connectTimeout(5)
+                ->timeout((int) config('onlyoffice.callback_timeout_seconds'))
+                ->withOptions(['allow_redirects' => false])
+                ->get($fileUrl);
+            abort_unless($response->successful(), 502, 'Text Editor belum dapat mengirim hasil penyuntingan.');
+            $body = $response->body();
+            abort_unless(strlen($body) <= (int) config('onlyoffice.max_document_kilobytes') * 1024, 422, 'Berkas hasil penyuntingan melebihi batas ukuran.');
+            abort_unless(str_starts_with($body, 'PK'), 422, 'Berkas hasil penyuntingan bukan DOCX yang valid.');
 
-                // URL hasil edit dapat dipakai ulang oleh Document Server untuk beberapa force-save.
-                // Deduplicate berdasarkan byte hasil, bukan URL, agar perubahan berikutnya tidak hilang.
-                $callbackKey = 'onlyoffice-save:'.hash('sha256', implode('|', [
-                    $document->id,
-                    (string) $request->input('key'),
-                    hash('sha256', $body),
-                ]));
-                if (! Cache::add($callbackKey, true, now()->addDay())) {
-                    return response()->json(['error' => 0]);
+            $fileName = 'text_editor_'.Str::uuid().'.docx';
+            Storage::disk('local')->makeDirectory('temp');
+            $tempPath = Storage::disk('local')->path('temp/'.$fileName);
+            abort_unless(file_put_contents($tempPath, $body) !== false, 500, 'Berkas hasil penyuntingan gagal disimpan sementara.');
+
+            $file = new UploadedFile(
+                $tempPath,
+                $document->judul.'.docx',
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                null,
+                true
+            );
+
+            return DB::transaction(function () use ($document, $file, $editorKey, $status, $body) {
+                $locked = Document::whereKey($document->id)->lockForUpdate()->firstOrFail();
+                $current = $locked->currentVersion()->first();
+                if ($locked->isLocked() || ! $this->matchesEditingSession($locked, $current, $editorKey)) {
+                    return response()->json(['error' => 1, 'message' => 'Berkas telah berubah. Buka kembali Text Editor dari detail dokumen.']);
+                }
+                if ($locked->onlyoffice_edit_finalized) {
+                    return response()->json(['error' => $status === 2 ? 0 : 1]);
                 }
 
-                $fileName = 'text_editor_'.Str::uuid().'.docx';
-                Storage::disk('local')->makeDirectory('temp');
-                $tempPath = Storage::disk('local')->path('temp/'.$fileName);
-                abort_unless(file_put_contents($tempPath, $body) !== false, 500, 'Berkas hasil penyuntingan gagal disimpan sementara.');
-
-                $file = new UploadedFile(
-                    $tempPath,
-                    $document->judul.'.docx',
-                    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                    null,
-                    true
-                );
-
-                $this->documentService->simpanVersi(
-                    $document,
-                    $file,
-                    'Disunting melalui Text Editor',
-                    $document->pengusul_id
-                );
-
-                AuditLog::catat('onlyoffice_save', 'Naskah disunting dan disimpan melalui Text Editor', $document);
-            } catch (\Throwable $exception) {
-                if ($callbackKey) {
-                    Cache::forget($callbackKey);
+                $source = $this->documentService->ensureDocxFileExists($locked, $current);
+                if (hash_file('sha256', $source) !== hash('sha256', $body)) {
+                    $current = $this->documentService->simpanVersi(
+                        $locked,
+                        $file,
+                        'Disunting melalui Text Editor',
+                        $locked->pengusul_id,
+                        fromOnlyOffice: true
+                    );
                 }
-                report($exception);
 
-                return response()->json(['error' => 1, 'message' => 'Hasil penyuntingan belum dapat disimpan.']);
-            } finally {
-                if ($tempPath && is_file($tempPath)) {
-                    @unlink($tempPath);
-                }
+                // Keep the key for tabs joining after a force save, and retire it on final save.
+                $this->saveEditingSession($locked, $editorKey, $this->sourceKey($locked, $current), $status === 2);
+
+                return response()->json(['error' => 0]);
+            });
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            return response()->json(['error' => 1, 'message' => 'Hasil penyuntingan belum dapat disimpan.']);
+        } finally {
+            if ($tempPath && is_file($tempPath)) {
+                @unlink($tempPath);
             }
         }
+    }
 
-        return response()->json(['error' => 0]);
+    private function matchesEditingSession(Document $document, ?DocumentVersion $version, string $key): bool
+    {
+        return $version !== null
+            && $document->onlyoffice_edit_key === $key
+            && $document->onlyoffice_edit_source === $this->sourceKey($document, $version);
+    }
+
+    private function saveEditingSession(Document $document, string $key, string $source, bool $finalized): void
+    {
+        Document::withoutTimestamps(fn () => $document->forceFill([
+            'onlyoffice_edit_key' => $key,
+            'onlyoffice_edit_source' => $source,
+            'onlyoffice_edit_finalized' => $finalized,
+        ])->saveQuietly());
+    }
+
+    private function sourceKey(Document $document, DocumentVersion $version): string
+    {
+        return hash('sha256', implode('|', [
+            $document->id,
+            $document->status,
+            $document->diajukan_at?->format('Y-m-d H:i:s.u'),
+            $version->id,
+            $version->file_path,
+        ]));
     }
 
     /**
@@ -199,31 +248,37 @@ class OnlyOfficeController extends Controller
      * OnlyOffice mengirim token via header Authorization: Bearer, atau field 'token' di body,
      * tergantung konfigurasi. Konfigurasi tanpa secret ditolak (fail closed).
      */
-    private function verifyOnlyOfficeJwt(Request $request): bool
+    private function verifiedCallbackPayload(Request $request): ?array
     {
         $secret = config('onlyoffice.jwt_secret');
         if (! $secret) {
-            return false;
+            return null;
         }
 
         $token = $request->bearerToken() ?? $request->input('token');
-        if (! $token || substr_count($token, '.') !== 2) {
-            return false;
+        if (! is_string($token) || substr_count($token, '.') !== 2) {
+            return null;
         }
 
         [$header, $body, $signature] = explode('.', $token);
         $expected = $this->base64UrlEncode(hash_hmac('sha256', "{$header}.{$body}", $secret, true));
         if (! hash_equals($expected, $signature)) {
-            return false;
+            return null;
         }
 
         $headerData = json_decode($this->base64UrlDecode($header), true);
         $bodyData = json_decode($this->base64UrlDecode($body), true);
-        if (($headerData['alg'] ?? null) !== 'HS256') {
-            return false;
+        if (($headerData['alg'] ?? null) !== 'HS256' || ! is_array($bodyData)
+            || ($bodyData['operation'] ?? 'callback') !== 'callback'
+            || (isset($bodyData['exp']) && (int) $bodyData['exp'] < now()->timestamp)) {
+            return null;
         }
 
-        return ! isset($bodyData['exp']) || (int) $bodyData['exp'] >= now()->timestamp;
+        $payload = $bodyData['payload'] ?? $bodyData;
+
+        return is_array($payload) && is_string($payload['key'] ?? null) && is_int($payload['status'] ?? null)
+            ? $payload
+            : null;
     }
 
     private function isAllowedOnlyOfficeUrl(string $url): bool

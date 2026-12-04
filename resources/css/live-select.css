@@ -1,0 +1,53 @@
+.select2-container--default .select2-selection--single.live-filter-select {
+    height: 42px;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    font-size: .875rem;
+}
+.select2-container--default.select2-container--focus .live-filter-select,
+.select2-container--default.select2-container--open .live-filter-select {
+    border-color: var(--brand-500);
+    outline: 2px solid var(--brand-500);
+    outline-offset: 1px;
+}
+.select2-container--default .live-filter-select .select2-selection__rendered {
+    color: var(--text-primary);
+    line-height: 40px;
+    padding-inline: 12px 32px;
+}
+.select2-container--default .live-filter-select .select2-selection__placeholder,
+.select2-container--default .live-filter-select .select2-selection__clear { color: var(--text-secondary); }
+.select2-container--default .live-filter-select .select2-selection__clear {
+    height: 40px;
+    margin-inline-end: 25px;
+}
+.select2-container--default .live-filter-select .select2-selection__arrow {
+    height: 40px;
+    width: 24px;
+}
+.select2-container--default .live-filter-select-dropdown {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border-color: var(--border-default);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+    font-size: .875rem;
+}
+.select2-container--default .live-filter-select-dropdown .select2-search__field {
+    padding: 6px 8px;
+    color: var(--text-primary);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+}
+.select2-container--default .live-filter-select-dropdown .select2-results__option { padding: 8px 12px; }
+.select2-container--default .live-filter-select-dropdown .select2-results__option--selected {
+    color: var(--text-primary);
+    background: var(--bg-active);
+}
+.select2-container--default .live-filter-select-dropdown .select2-results__option--highlighted {
+    color: var(--text-brand);
+    background: var(--bg-hover);
+}
+

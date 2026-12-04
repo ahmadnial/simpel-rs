@@ -1628,6 +1628,196 @@ body.dark-mode .page-content [style*="#475569"], body.dark-mode .page-content [s
 .dashboard-main-grid .dashboard-revision-card { grid-column:1 / -1; }
 .dashboard-main-grid .dashboard-documents-card { grid-column:1; }
 .dashboard-main-grid .dashboard-ttd-card { grid-column:2; }
+
+.dashboard-page-header,
+.dashboard-page-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.dashboard-page-header { justify-content: space-between; }
+.dashboard-feedback {
+    margin-bottom: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    font-size: .85rem;
+}
+[data-dashboard] [aria-busy="true"] { cursor: progress; }
+[data-dashboard-documents][aria-busy="true"] { opacity: .65; }
+
+.dashboard-signer-grid .dashboard-ttd-card,
+.dashboard-signing-card {
+    grid-column: 1 / -1;
+}
+
+.signing-report-header,
+.signing-report-list-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.signing-report-header h2 {
+    font-size: 1.125rem;
+    font-weight: 700;
+    line-height: 1.3;
+}
+
+.signing-report-header p,
+.signing-report-list-header p,
+.signing-report-description {
+    margin-top: 4px;
+    color: var(--text-muted);
+    font-size: .8rem;
+}
+
+.signing-report-totals {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-3);
+    margin: var(--space-5) 0 var(--space-3);
+}
+
+.signing-report-totals div {
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+    gap: 4px;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    background: var(--bg-elevated);
+}
+
+.signing-report-totals dt {
+    color: var(--text-secondary);
+    font-size: .78rem;
+    overflow-wrap: anywhere;
+}
+
+.signing-report-totals dd {
+    font-size: clamp(1.25rem, 2.4vw, 1.8rem);
+    line-height: 1.2;
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+}
+
+.signing-report-signed { color: #166534; }
+.signing-report-returned { color: #9a3412; }
+body.dark-mode .signing-report-signed { color: #86efac; }
+body.dark-mode .signing-report-returned { color: #fdba74; }
+
+.signing-report-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: var(--space-6);
+    margin-top: var(--space-5);
+    padding-top: var(--space-5);
+    border-top: 1px solid var(--border-subtle);
+}
+
+.signing-report-grid h3 {
+    font-size: .95rem;
+    font-weight: 700;
+}
+
+.signing-report-units {
+    max-height: 26rem;
+    overflow: auto;
+    margin-top: var(--space-3);
+}
+
+.signing-report-units table { min-width: 0; }
+
+.signing-report-units thead {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--bg-elevated);
+}
+
+.signing-report-units th,
+.signing-report-units td {
+    padding: var(--space-2);
+    font-size: .78rem;
+    letter-spacing: normal;
+    text-transform: none;
+    white-space: normal;
+}
+
+.signing-report-units tr > :not(:first-child) { text-align: center; }
+.signing-report-units tbody th { text-align: start; overflow-wrap: anywhere; }
+.signing-report-units tr.is-selected { background: var(--bg-active); }
+.signing-report-units a:hover { text-decoration: underline; }
+.signing-report-units tbody th a { color: var(--text-brand); }
+.signing-report-unit-status {
+    display: block;
+    color: var(--text-muted);
+    font-size: .7rem;
+    font-weight: 500;
+}
+.signing-report-count,
+.signing-report-zero {
+    display: inline-grid;
+    min-width: 2rem;
+    min-height: 1.75rem;
+    place-items: center;
+    border-radius: var(--radius-sm);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.signing-report-zero { color: var(--text-muted); }
+.signing-report-count:hover { background: var(--bg-hover); }
+
+#daftar-keputusan { scroll-margin-top: 5rem; }
+.signing-report-list { margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+.signing-report-list li {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--border-subtle);
+}
+.signing-report-document { min-width: 0; overflow-wrap: anywhere; }
+.signing-report-document strong { display: block; font-size: .85rem; line-height: 1.4; }
+.signing-report-document small,
+.signing-report-action time { color: var(--text-muted); font-size: .75rem; }
+.signing-report-action { flex-shrink: 0; text-align: end; }
+.signing-report-action time { display: block; margin-top: 4px; }
+.signing-report-pill {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    font-size: .72rem;
+    font-weight: 700;
+}
+.signing-report-empty {
+    margin-top: var(--space-3);
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    font-size: .85rem;
+}
+
+@media (max-width: 1100px) {
+    .signing-report-grid { grid-template-columns: 1fr; gap: var(--space-5); }
+}
+
+@media (max-width: 480px) {
+    .dashboard-signing-card { padding: var(--space-4); }
+    .signing-report-totals { gap: var(--space-2); }
+    .signing-report-totals div { padding: var(--space-2); }
+    .signing-report-units th, .signing-report-units td { font-size: .72rem; }
+}
 .document-row-actions { flex-wrap:wrap; align-items:center; }
 .document-row-actions .btn { flex-shrink:0; }
 .dokumen-page-header, .arsip-page-header { min-width:0; }

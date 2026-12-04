@@ -52,6 +52,7 @@ class Document extends Model
             'ditolak_ttd_at'     => 'datetime',
             'tanggal_surat'      => 'date',
             'current_step'       => 'integer',
+            'onlyoffice_edit_finalized' => 'boolean',
         ];
     }
 
