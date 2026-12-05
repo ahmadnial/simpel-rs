@@ -163,6 +163,30 @@ class DocumentController extends Controller
         return view('dokumen.show', compact('document', 'verifikators', 'firstStepInfo', 'workflowChain'));
     }
 
+    public function updateTitle(Request $request, Document $document)
+    {
+        Gate::authorize('update', $document);
+
+        $validated = $request->validate([
+            'judul' => 'required|string|max:255',
+        ], [
+            'judul.required' => 'Judul dokumen wajib diisi.',
+            'judul.string' => 'Judul dokumen harus berupa teks.',
+            'judul.max' => 'Judul dokumen maksimal 255 karakter.',
+        ]);
+
+        DB::transaction(function () use ($document, $validated) {
+            $lockedDocument = Document::whereKey($document->id)->lockForUpdate()->firstOrFail();
+            Gate::authorize('update', $lockedDocument);
+            $lockedDocument->judul = $validated['judul'];
+            if ($lockedDocument->isDirty('judul')) {
+                $lockedDocument->save();
+            }
+        });
+
+        return redirect()->route('dokumen.show', $document)->with('success', 'Judul dokumen berhasil disimpan.');
+    }
+
     public function edit(Document $document)
     {
         return redirect()->route('onlyoffice.editor', $document);

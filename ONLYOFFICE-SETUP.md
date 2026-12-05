@@ -89,16 +89,25 @@ Gunakan secret berbeda untuk lokal dan production.
 
 Docker Linux memerlukan `--add-host host.docker.internal:host-gateway`. Jika aplikasi berjalan di container terpisah, gunakan nama service Docker pada `APP_URL` dan pastikan kedua container berada pada network yang sama.
 
-## Setup production — VPS
+## Setup production — VM terpisah
 
 ### DNS dan TLS
 
 Siapkan dua hostname:
 
-- `simpel.example.com` → Laravel
-- `office.example.com` → VPS yang sama
+- `simpel.example.com` → VM SIMPEL-RS yang menjalankan Laravel
+- `office.example.com` → VM ONLYOFFICE yang menjalankan Document Server
 
-Pasang TLS pada keduanya. Jangan mengekspos port `8080` langsung ke internet.
+Pasang TLS pada keduanya. Browser pengguna dan Laravel mengakses
+`https://office.example.com`. Document Server mengakses
+`https://simpel.example.com` untuk mengambil naskah dan mengirim hasil simpan.
+Port `8080` tetap terikat ke loopback pada VM ONLYOFFICE.
+
+Siapkan sistem Linux dengan Docker dan Compose. Periksa CPU, RAM, swap, dan
+ruang disk kosong sesuai [persyaratan ONLYOFFICE Docs Community](https://helpcenter.onlyoffice.com/docs/installation/community/docker/sys-reqs).
+Salin direktori `deploy/onlyoffice` ke VM ONLYOFFICE untuk langkah container
+dan reverse proxy. Konfigurasi Laravel serta migrasi sesi diterapkan pada
+VM SIMPEL-RS.
 
 ### Environment Laravel
 
@@ -107,7 +116,7 @@ APP_ENV=production
 APP_DEBUG=false
 APP_URL=https://simpel.example.com
 
-ONLYOFFICE_ENABLED=true
+ONLYOFFICE_ENABLED=false
 ONLYOFFICE_URL=https://office.example.com
 ONLYOFFICE_JWT_SECRET=<SECRET_PRODUCTION>
 ONLYOFFICE_ALLOWED_HOSTS=office.example.com
@@ -116,6 +125,10 @@ ONLYOFFICE_CALLBACK_URL_TTL_MINUTES=1440
 ONLYOFFICE_CALLBACK_TIMEOUT_SECONDS=30
 ONLYOFFICE_MAX_DOCUMENT_KILOBYTES=10240
 ```
+
+Aktifkan editor setelah layanan, migrasi, dan konfigurasi siap diuji. Untuk
+produksi, siapkan jendela rilis dan gunakan satu dokumen draft uji untuk
+memeriksa buka, simpan, tutup, dan buka kembali.
 
 ### Container Document Server
 
@@ -148,18 +161,29 @@ sudo --preserve-env=ONLYOFFICE_IMAGE docker compose -f deploy/onlyoffice/compose
 
 Salin [`deploy/onlyoffice/nginx.conf.example`](deploy/onlyoffice/nginx.conf.example), ganti `office.example.com`, tambahkan konfigurasi sertifikat sesuai standar server, lalu aktifkan site.
 
-Setelah DNS dan sertifikat aktif:
+Setelah DNS dan sertifikat aktif, jalankan di VM ONLYOFFICE:
 
 ```bash
 sudo nginx -t
 sudo systemctl reload nginx
-php artisan optimize:clear
-php artisan config:cache
 curl -fsS https://office.example.com/healthcheck
 sudo docker exec simpel-rs-documentserver curl -fsS https://simpel.example.com/up
 ```
 
-Perintah kedua wajib berhasil dari dalam container. Jika gagal, Text Editor tidak dapat mengambil signed download URL atau mengirim callback penyimpanan.
+Respons `/up` dari dalam container memastikan Document Server bisa menjangkau
+Laravel. Periksa juga respons `/healthcheck` dari VM SIMPEL-RS untuk
+memastikan Laravel bisa menjangkau layanan editor.
+
+Pada VM SIMPEL-RS, tinjau status migrasi dan terapkan migrasi sesi editor
+jika masih tertunda. Setelah menyiapkan konfigurasi Laravel, bangun ulang
+cache sebagai akun deployment dan pastikan PHP-FPM dapat membacanya sesuai
+[panduan deployment](deploy/README.md).
+
+```bash
+php artisan migrate:status
+php artisan migrate --force --path=database/migrations/2026_11_27_000001_add_onlyoffice_session_to_documents.php
+php artisan config:cache
+```
 
 ## Checklist sebelum eksekusi
 

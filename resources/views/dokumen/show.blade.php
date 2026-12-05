@@ -4,28 +4,133 @@
 
 @push('styles')
     <style>
-        .page-header.document-detail-header {
+        .document-detail-header {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+            align-items: end;
+            gap: var(--space-2) var(--space-5);
+            padding: clamp(1rem, 2.25vw, 1.75rem);
+            margin-bottom: var(--space-4);
+        }
+
+        .document-detail-heading {
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+
+        .document-detail-heading .page-title {
+            margin: 0 0 var(--space-2);
+            line-height: 1.2;
+        }
+
+        .document-detail-heading .page-subtitle {
+            margin: 0;
+        }
+
+        .document-detail-topline {
+            grid-column: 1 / -1;
             display: flex;
             flex-wrap: wrap;
             align-items: center;
-            justify-content: space-between;
-            gap: var(--space-4);
+            gap: 0 var(--space-4);
         }
 
-        .document-detail-header > :first-child {
-            flex: 1 1 20rem;
-            min-width: 0;
+        .document-detail-badges {
+            display: flex;
+            flex-wrap: wrap;
+            gap: var(--space-2);
         }
 
         .document-detail-actions {
             display: flex;
             flex-wrap: wrap;
             align-items: center;
+            justify-content: flex-end;
             gap: var(--space-2);
         }
 
-        .page-header .document-detail-actions .btn-sm {
+        .document-detail-actions:empty {
+            display: none;
+        }
+
+        .document-detail-actions .btn-sm {
             width: auto;
+            min-height: 40px;
+        }
+
+        @media (max-width: 1100px) {
+            .document-detail-header {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .document-detail-actions {
+                justify-content: flex-start;
+                padding-top: var(--space-2);
+                border-top: 1px solid var(--border-color, #dde3ef);
+            }
+        }
+
+        @media (max-width: 480px) {
+            .document-detail-actions .btn-primary {
+                width: 100%;
+                white-space: normal;
+            }
+        }
+
+        .document-title-editor {
+            padding: var(--space-3) var(--space-4);
+            margin-bottom: var(--space-3);
+            border: 1px solid var(--border-color, #dde3ef);
+            border-radius: 12px;
+            background: color-mix(in srgb, #6366f1 5%, transparent);
+        }
+
+        .document-title-editor > summary {
+            display: flex;
+            align-items: center;
+            gap: var(--space-2);
+            list-style: none;
+            cursor: pointer;
+            font-weight: 600;
+        }
+
+        .document-title-editor > summary::-webkit-details-marker {
+            display: none;
+        }
+
+        .document-title-editor > form {
+            display: grid;
+            gap: var(--space-2);
+            margin-top: var(--space-3);
+        }
+
+        .document-title-editor small {
+            color: var(--text-muted);
+        }
+
+        .document-title-chevron {
+            margin-inline-start: auto;
+        }
+
+        .document-title-editor[open] .document-title-chevron {
+            transform: rotate(180deg);
+        }
+
+        .document-back-link {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: 0 0 44px;
+            height: 44px;
+            border: 1px solid var(--border-color, #dde3ef);
+            border-radius: 10px;
+            color: var(--text-muted);
+        }
+
+        .document-back-link:hover,
+        .document-back-link:focus-visible {
+            color: var(--text-primary);
+            background: color-mix(in srgb, currentColor 6%, transparent);
         }
     </style>
 @endpush
@@ -44,19 +149,26 @@
     </div>
 @endif
 
-<div class="page-header document-detail-header">
-    <div>
-        <div style="display:flex; align-items:center; gap: var(--space-3); margin-bottom: var(--space-2)">
-            <span class="badge badge-indigo" style="font-size:0.8rem">{{ $document->documentType->nama }}</span>
+<header class="card document-detail-header">
+    <div class="document-detail-topline">
+        <a class="document-back-link" href="{{ route('dokumen.index') }}"
+            aria-label="Kembali ke Dokumen Saya" title="Kembali ke Dokumen Saya">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg>
+        </a>
+        <div class="document-detail-badges">
+            <span class="badge badge-indigo">{{ $document->documentType->nama }}</span>
             @php $colorMap = ['gray'=>'badge-gray','blue'=>'badge-blue','yellow'=>'badge-yellow','orange'=>'badge-orange','purple'=>'badge-purple','green'=>'badge-green','teal'=>'badge-teal','indigo'=>'badge-indigo','red'=>'badge-red']; @endphp
             <span class="badge {{ $colorMap[$document->status_color] ?? 'badge-gray' }}">{{ $document->status_label }}</span>
             @if($document->is_rahasia)
                 <span class="badge badge-red">RAHASIA</span>
             @endif
         </div>
+    </div>
+    <div class="document-detail-heading">
         <h1 class="page-title">{{ $document->judul }}</h1>
         <p class="page-subtitle">
-            Pengusul: <strong>{{ $document->pengusul->name }}</strong> ({{ $document->unit->nama }}) &bull; Dibuat {{ $document->created_at->format('d/m/Y H:i') }}
+            Pengusul: <strong>{{ $document->pengusul->name }}</strong> ({{ $document->unit->nama }}) &bull;
+            Dibuat <time datetime="{{ $document->created_at->toAtomString() }}">{{ $document->created_at->format('d/m/Y H:i') }}</time>
         </p>
 
         @if($document->status === \App\Models\Document::STATUS_DITARIK)
@@ -108,7 +220,7 @@
             </a>
         @endcan
     </div>
-</div>
+</header>
 
 @if($document->nomor_surat)
 <div class="alert alert-success fade-in" style="margin-bottom: var(--space-6)">
@@ -139,6 +251,29 @@
                 <span class="card-title">Pratinjau dokumen</span>
                 <span class="badge badge-indigo">Versi v{{ $document->currentVersion->versi ?? 1 }}</span>
             </div>
+            @can('update', $document)
+                <details class="document-title-editor" @if($errors->has('judul')) open @endif>
+                    <summary>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 4 4 4M4 20l4-1L20 7a2.8 2.8 0 0 0-4-4L4 15z"/></svg>
+                        Edit judul
+                        <svg class="document-title-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                    </summary>
+                    <form method="POST" action="{{ route('dokumen.update-title', $document) }}">
+                        @csrf
+                        @method('PATCH')
+                        <label for="document-title" class="form-label">Judul dokumen</label>
+                        <input id="document-title" name="judul" type="text" class="form-control"
+                            value="{{ old('judul', $document->judul) }}" maxlength="255" required
+                            aria-describedby="document-title-help @error('judul') document-title-error @enderror"
+                            @error('judul') aria-invalid="true" @enderror>
+                        <small id="document-title-help">Judul ini tampil di daftar dokumen SIMPEL-RS.</small>
+                        @error('judul')
+                            <p id="document-title-error" class="form-error">{{ $message }}</p>
+                        @enderror
+                        <div><button type="submit" class="btn btn-primary btn-sm">Simpan judul</button></div>
+                    </form>
+                </details>
+            @endcan
             <p class="document-preview-filename">{{ $document->currentVersion?->file_name }}</p>
             <x-naskah-preview :document="$document" :reviewable="auth()->user()->can('update', $document)" />
         </div>

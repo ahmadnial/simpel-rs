@@ -101,6 +101,34 @@ class DocumentUploadPreviewTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_only_the_proposer_can_rename_a_draft_or_revision_from_the_preview(): void
+    {
+        $document = $this->upload();
+        $version = $document->currentVersion;
+        $showUrl = route('dokumen.show', $document);
+        $titleUrl = route('dokumen.update-title', $document);
+
+        $this->get($showUrl)->assertOk()->assertSee('Edit judul');
+        $this->patchJson($titleUrl, ['judul' => ''])->assertUnprocessable()->assertJsonValidationErrors('judul');
+        $this->patch($titleUrl, ['judul' => 'Judul draf diperbarui'])->assertRedirect($showUrl);
+        $this->assertSame('Judul draf diperbarui', $document->fresh()->judul);
+
+        $document->update(['status' => Document::STATUS_REVISI]);
+        $this->actingAs($this->verifier)->patch($titleUrl, ['judul' => 'Judul dari verifikator'])->assertForbidden();
+        $this->actingAs($this->proposer)->get($showUrl)->assertOk()->assertSee('Edit judul');
+        $this->patch($titleUrl, ['judul' => 'Judul hasil revisi'])->assertRedirect($showUrl);
+        $this->assertSame('Judul hasil revisi', $document->fresh()->judul);
+        $this->assertSame(Document::STATUS_REVISI, $document->fresh()->status);
+        $this->assertSame($version->id, $document->fresh()->currentVersion->id);
+        $this->assertSame($version->file_path, $document->fresh()->currentVersion->file_path);
+        $this->assertSame(1, $document->versions()->count());
+
+        $document->update(['status' => Document::STATUS_DIAJUKAN]);
+        $this->get($showUrl)->assertOk()->assertDontSee('Edit judul');
+        $this->patch($titleUrl, ['judul' => 'Judul setelah diajukan'])->assertForbidden();
+        $this->assertSame('Judul hasil revisi', $document->fresh()->judul);
+    }
+
     public function test_uploading_a_replacement_invalidates_old_review_without_losing_metadata(): void
     {
         $document = $this->upload();

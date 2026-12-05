@@ -69,6 +69,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/buat', [DocumentController::class, 'create'])->name('create');
         Route::post('/', [DocumentController::class, 'store'])->name('store');
         Route::get('/{document}', [DocumentController::class, 'show'])->name('show');
+        Route::patch('/{document}/judul', [DocumentController::class, 'updateTitle'])->name('update-title');
         Route::get('/{document}/edit', [DocumentController::class, 'edit'])->name('edit');
         Route::post('/{document}/edit', [DocumentController::class, 'updateEditor'])->name('update-editor');
         Route::get('/{document}/preview/{version?}', [DocumentController::class, 'preview'])->name('preview');
