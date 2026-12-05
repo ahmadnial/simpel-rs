@@ -4,6 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script>
+        try {
+            document.documentElement.classList.toggle('sidebar-collapsed', localStorage.getItem('simpel.sidebar') === 'collapsed');
+        } catch {}
+    </script>
     <title>@yield('title', 'Dashboard') — SIMPEL-RS</title>
     <meta name="description" content="Sistem Informasi Manajemen Persuratan Elektronik Rumah Sakit">
     @vite(['resources/css/app.css', 'resources/js/app.js'])
@@ -21,6 +26,11 @@
         {{-- Brand --}}
         <div class="sidebar-brand">
             <img src="{{ asset('images/brand/simpel-rs-wordmark-v1.png') }}" alt="SIMPEL-RS" class="sidebar-brand-logo">
+            <svg class="sidebar-brand-compact" width="38" height="38" viewBox="0 0 38 38" role="img" aria-label="SIMPEL-RS">
+                <rect width="38" height="38" rx="10" fill="currentColor"/>
+                <path d="M16 13h-4a3 3 0 0 0 0 6h1a3 3 0 0 1 0 6H9m11 0V13h4a3 3 0 0 1 0 6h-4m4 0 4 6"
+                    fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
         </div>
 
         {{-- Navigation --}}
@@ -33,14 +43,14 @@
                     <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/>
                     <rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>
                 </svg>
-                Dashboard
+                <span class="nav-item-label">Dashboard</span>
             </a>
 
             <a href="{{ route('dokumen.create') }}" class="nav-item {{ request()->routeIs('dokumen.create') ? 'active' : '' }}">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/>
                 </svg>
-                Buat Dokumen
+                <span class="nav-item-label">Buat Dokumen</span>
             </a>
 
             <a href="{{ route('dokumen.index') }}" class="nav-item {{ request()->routeIs('dokumen.*') && !request()->routeIs('dokumen.create') ? 'active' : '' }}">
@@ -48,7 +58,7 @@
                     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                     <polyline points="14 2 14 8 20 8"/>
                 </svg>
-                Dokumen Saya
+                <span class="nav-item-label">Dokumen Saya</span>
             </a>
 
             <div class="nav-section-label">Tindakan</div>
@@ -59,7 +69,7 @@
                     <polyline points="9 11 12 14 22 4"/>
                     <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
                 </svg>
-                Antrian Verifikasi
+                <span class="nav-item-label">Antrian Verifikasi</span>
                 @php $antrian = \App\Models\DocumentVerification::where('verifikator_id', auth()->id())->where('status','menunggu')->count(); @endphp
                 @if($antrian > 0)
                     <span class="nav-badge">{{ $antrian }}</span>
@@ -75,7 +85,7 @@
                     <path d="M2 2l7.586 7.586"/>
                     <circle cx="11" cy="11" r="2"/>
                 </svg>
-                Antrian Pengesahan
+                <span class="nav-item-label">Antrian Pengesahan</span>
                 @php
                     $badgeUser = auth()->user();
                     $badgeSignerRoles = $badgeUser->getRoleNames()->toArray();
@@ -99,7 +109,7 @@
                     <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
                     <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
                 </svg>
-                Publikasi
+                <span class="nav-item-label">Publikasi</span>
             </a>
             @endcan
 
@@ -111,7 +121,7 @@
                     <rect x="1" y="3" width="22" height="5"/>
                     <line x1="10" y1="12" x2="14" y2="12"/>
                 </svg>
-                Arsip Dokumen
+                <span class="nav-item-label">Arsip Dokumen</span>
             </a>
 
             @can('laporan.lihat')
@@ -121,7 +131,7 @@
                     <line x1="12" y1="20" x2="12" y2="4"/>
                     <line x1="6" y1="20" x2="6" y2="14"/>
                 </svg>
-                Laporan & Statistik
+                <span class="nav-item-label">Laporan & Statistik</span>
             </a>
             @endcan
 
@@ -133,7 +143,7 @@
                     <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
                     <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
                 </svg>
-                Delegasi / Plt
+                <span class="nav-item-label">Delegasi / Plt</span>
             </a>
             @endhasanyrole
 
@@ -144,19 +154,23 @@
                     <circle cx="12" cy="12" r="3"/>
                     <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 4.93a10 10 0 0 0 0 14.14"/>
                 </svg>
-                Dashboard Admin
+                <span class="nav-item-label">Dashboard Admin</span>
             </a>
-            <a href="{{ route('admin.units.index') }}" class="nav-item {{ request()->routeIs('admin.units.*') ? 'active' : '' }}" style="padding-left: 2rem; font-size: 0.85rem;">
-                🏢 Master Unit & Instalasi
+            <a href="{{ route('admin.units.index') }}" class="nav-item {{ request()->routeIs('admin.units.*') ? 'active' : '' }}" data-sidebar-subitem>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18M5 21V7l7-4v18M12 10h7v11M8 9h1m-1 4h1m-1 4h1m6-3h1m-1 4h1"/></svg>
+                <span class="nav-item-label">Master Unit & Instalasi</span>
             </a>
-            <a href="{{ route('admin.users.index') }}" class="nav-item {{ request()->routeIs('admin.users.*') ? 'active' : '' }}" style="padding-left: 2rem; font-size: 0.85rem;">
-                👤 Master Pengguna
+            <a href="{{ route('admin.users.index') }}" class="nav-item {{ request()->routeIs('admin.users.*') ? 'active' : '' }}" data-sidebar-subitem>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/></svg>
+                <span class="nav-item-label">Master Pengguna</span>
             </a>
-            <a href="{{ route('admin.jenis-naskah.index') }}" class="nav-item {{ request()->routeIs('admin.jenis-naskah.*') ? 'active' : '' }}" style="padding-left: 2rem; font-size: 0.85rem;">
-                📋 Klasifikasi Naskah
+            <a href="{{ route('admin.jenis-naskah.index') }}" class="nav-item {{ request()->routeIs('admin.jenis-naskah.*') ? 'active' : '' }}" data-sidebar-subitem>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/></svg>
+                <span class="nav-item-label">Klasifikasi Naskah</span>
             </a>
-            <a href="{{ route('admin.workflows.index') }}" class="nav-item {{ request()->routeIs('admin.workflows.*') ? 'active' : '' }}" style="padding-left: 2rem; font-size: 0.85rem;">
-                ⚙️ Template Alur Persetujuan
+            <a href="{{ route('admin.workflows.index') }}" class="nav-item {{ request()->routeIs('admin.workflows.*') ? 'active' : '' }}" data-sidebar-subitem>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4m-6 4v-4h12v4"/></svg>
+                <span class="nav-item-label">Template Alur Persetujuan</span>
             </a>
             @endrole
 
@@ -169,7 +183,7 @@
                 <div class="user-name">{{ auth()->user()->name }}</div>
                 <div class="user-role">{{ auth()->user()->unit?->singkatan ?? auth()->user()->getRoleNames()->first() }}</div>
             </div>
-            <form method="POST" action="{{ route('logout') }}" style="margin-left:auto">
+            <form method="POST" action="{{ route('logout') }}" class="sidebar-logout">
                 @csrf
                 <button type="submit" class="btn btn-icon btn-secondary" title="Keluar" style="flex-shrink:0">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -183,6 +197,7 @@
 
         <x-database-status />
     </aside>
+    <div class="sidebar-backdrop" aria-hidden="true"></div>
 
     {{-- ==================== MAIN CONTENT ==================== --}}
     <div class="main-content">
@@ -190,9 +205,9 @@
         {{-- Topbar --}}
         <header class="topbar">
             <div class="topbar-left">
-                <button class="btn btn-icon btn-secondary" id="sidebar-toggle" onclick="document.getElementById('sidebar').classList.toggle('open')" style="display:none">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/>
+                <button type="button" class="btn btn-icon btn-secondary" id="sidebar-toggle" aria-controls="sidebar" aria-label="Buka navigasi">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>
                     </svg>
                 </button>
                 <nav class="breadcrumb">
@@ -341,17 +356,64 @@
         document.addEventListener('click', () => { menu.style.display = 'none'; });
     }
 
-    // Show sidebar toggle on mobile
-    if (window.innerWidth <= 1024) {
-        const toggle = document.getElementById('sidebar-toggle');
-        if (toggle) toggle.style.display = 'flex';
-        document.addEventListener('click', (e) => {
-            const sidebar = document.getElementById('sidebar');
-            if (!sidebar.contains(e.target) && !toggle.contains(e.target)) {
-                sidebar.classList.remove('open');
-            }
-        });
+    const sidebar = document.getElementById('sidebar');
+    const sidebarToggle = document.getElementById('sidebar-toggle');
+    const sidebarBrand = sidebar.querySelector('.sidebar-brand');
+    const toggleHome = sidebarToggle.parentElement;
+    const content = document.querySelector('.main-content');
+    const root = document.documentElement;
+    const drawerViewport = window.matchMedia('(max-width: 1024px)');
+
+    function syncNavigation() {
+        const drawerOpen = drawerViewport.matches && root.classList.contains('sidebar-open');
+        const toggleParent = drawerOpen ? sidebarBrand : toggleHome;
+        if (sidebarToggle.parentElement !== toggleParent) toggleParent.prepend(sidebarToggle);
+        const expanded = drawerViewport.matches ? drawerOpen : !root.classList.contains('sidebar-collapsed');
+        sidebar.inert = drawerViewport.matches && !drawerOpen;
+        content.inert = drawerOpen;
+        sidebarToggle.setAttribute('aria-expanded', String(expanded));
+        const label = drawerViewport.matches
+            ? (drawerOpen ? 'Tutup navigasi' : 'Buka navigasi')
+            : (expanded ? 'Ringkas navigasi' : 'Perluas navigasi');
+        sidebarToggle.setAttribute('aria-label', label);
+        sidebarToggle.title = label;
     }
+
+    sidebar.querySelectorAll('.nav-item-label').forEach((label) => {
+        label.closest('.nav-item').title = label.textContent.trim();
+    });
+
+    function closeDrawer() {
+        root.classList.remove('sidebar-open');
+        syncNavigation();
+        sidebarToggle.focus();
+    }
+
+    sidebarToggle.addEventListener('click', () => {
+        if (drawerViewport.matches) {
+            root.classList.toggle('sidebar-open');
+            syncNavigation();
+            sidebarToggle.focus();
+            return;
+        }
+
+        const collapsed = root.classList.toggle('sidebar-collapsed');
+        try {
+            localStorage.setItem('simpel.sidebar', collapsed ? 'collapsed' : 'expanded');
+        } catch {}
+        syncNavigation();
+    });
+    document.querySelector('.sidebar-backdrop').addEventListener('click', closeDrawer);
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && root.classList.contains('sidebar-open')) closeDrawer();
+    });
+    drawerViewport.addEventListener('change', () => {
+        const hadSidebarFocus = sidebar.contains(document.activeElement);
+        root.classList.remove('sidebar-open');
+        syncNavigation();
+        if (hadSidebarFocus) sidebarToggle.focus();
+    });
+    syncNavigation();
 
     // ================= NOTIFICATION CENTER & WEBPUSH =================
     const notifBtn = document.getElementById('notif-btn');

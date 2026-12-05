@@ -25,9 +25,8 @@
             if (!response.ok) throw new Error('Unavailable');
             const status = await response.json();
             if (!status.connected || !status.database) throw new Error('Unverified');
-            const environment = status.environment === 'production' ? ' · PRODUCTION' : '';
-            label.textContent = `${status.database}${environment}`;
-            indicator.style.color = status.environment === 'production' ? '#dc2626' : 'var(--text-secondary)';
+            label.textContent = status.database;
+            indicator.style.color = '#000';
             indicator.title = `Koneksi database aktif, diperiksa ${new Date().toLocaleTimeString('id-ID')}`;
         } catch {
             label.textContent = 'DB · Tidak terverifikasi';
