@@ -46,7 +46,8 @@ class DocxTemplateProcessor
             $values['waktu_ttd'] = null;
         }
         $qrValue = $signature ? route('public.verify', $signature->qr_token) : 'DOKUMEN DRAFT - BELUM DISAHKAN. Bukan bukti pengesahan.';
-        $key = hash('sha256', 'template-v11-preserve-runs|'.hash_file('sha256', $source).'|'.json_encode([$values, $qrValue, $markers, $pdfOverlay], JSON_THROW_ON_ERROR));
+        $applyStyleCompatibility = $pdfOverlay && config('documents.renderer') !== 'onlyoffice';
+        $key = hash('sha256', 'template-v12|'.(int) $applyStyleCompatibility.'|'.hash_file('sha256', $source).'|'.json_encode([$values, $qrValue, $markers, $pdfOverlay], JSON_THROW_ON_ERROR));
         $directory = Storage::disk('local')->path('temp_processed');
         if (! is_dir($directory) && ! File::makeDirectory($directory, 0755, true, true) && ! is_dir($directory)) {
             throw new \RuntimeException('Direktori salinan dokumen tidak dapat dibuat.');
@@ -63,7 +64,7 @@ class DocxTemplateProcessor
             abort(422, 'Salinan dokumen tidak dapat diproses. Unggah ulang berkas DOCX yang valid.');
         }
         try {
-            if ($pdfOverlay) {
+            if ($applyStyleCompatibility) {
                 app(DocxStyleCompatibility::class)->apply($zip);
             }
             $qrPng = null;

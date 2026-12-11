@@ -36,6 +36,7 @@
         <div style="display:flex; align-items:center; gap:8px; color:var(--text-primary)">
             <span id="status-indicator" style="width:10px; height:10px; border-radius:50%; background:#eab308; display:inline-block"></span>
             <strong>Layanan Text Editor</strong>
+            <span id="save-status" role="status"></span>
         </div>
         @if($onlyofficeConfig['editorConfig']['mode'] === 'edit')
             <div style="color:var(--text-muted); font-size:0.78rem">
@@ -88,6 +89,34 @@
                 const indicator = document.getElementById('status-indicator');
                 if (indicator) indicator.style.background = '#22c55e';
                 docEditor = new DocsAPI.DocEditor("onlyoffice-placeholder", config);
+                @if($onlyofficeConfig['editorConfig']['mode'] === 'edit')
+                let receipt = @json($saveReceipt);
+                const statusUrl = @js(route('onlyoffice.save-status', [$document, $onlyofficeConfig['document']['key']]));
+                const status = document.getElementById('save-status');
+                async function checkSave() {
+                    try {
+                        if (!document.hidden) {
+                            const response = await fetch(statusUrl, {cache: 'no-store', headers: {Accept: 'application/json'}});
+                            if ([401, 403, 409].includes(response.status)) {
+                                status.textContent = 'Sesi telah berubah. Buka kembali editor dari detail dokumen.';
+                                return;
+                            }
+                            if (response.ok) {
+                                const data = await response.json();
+                                if (data.receipt && data.receipt !== receipt) {
+                                    receipt = data.receipt;
+                                    status.textContent = 'Dokumen berhasil disimpan.';
+                                    window.Swal?.fire({toast: true, position: 'top-end', icon: 'success', title: status.textContent, showConfirmButton: false, timer: 3500});
+                                }
+                            }
+                        }
+                    } catch {
+                        // Retry on the next poll when connectivity returns.
+                    }
+                    window.setTimeout(checkSave, 4000);
+                }
+                checkSave();
+                @endif
             } catch (e) {
                 console.error("Error inisialisasi ONLYOFFICE Docs:", e);
                 handleOnlyOfficeLoadError();

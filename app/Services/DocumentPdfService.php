@@ -13,6 +13,8 @@ use Symfony\Component\Process\Process;
 
 class DocumentPdfService
 {
+    use \App\Support\OnlyOfficeRequests;
+
     public function render(string $docxPath, Document $document, DocumentVersion $version): string
     {
         $key = hash('sha256', 'pdf-qr-v2|'.hash_file('sha256', $docxPath).'|'.config('documents.renderer').'|'.config('documents.render_revision'));
@@ -93,6 +95,36 @@ class DocumentPdfService
 
     protected function convert(string $source, string $destination): void
     {
+        if (config('documents.renderer') === 'onlyoffice') {
+            $secret = config('onlyoffice.jwt_secret');
+            if (! $secret) {
+                throw new DocumentConversionException('JWT untuk ekspor PDF OnlyOffice belum dikonfigurasi.');
+            }
+            $payload = [
+                'async' => false,
+                'filetype' => 'docx',
+                'outputtype' => 'pdf',
+                'key' => hash('sha256', 'pdf|'.config('documents.render_revision').'|'.hash_file('sha256', $source)),
+                'url' => \Illuminate\Support\Facades\URL::temporarySignedRoute(
+                    'onlyoffice.conversion-source', now()->addMinutes(5), ['key' => pathinfo($source, PATHINFO_FILENAME)]
+                ),
+            ];
+            $http = Http::withoutRedirecting()->acceptJson()->connectTimeout(5)->timeout((int) config('documents.conversion_timeout'));
+            $response = $http->post(rtrim(config('onlyoffice.url'), '/').'/converter', $payload + [
+                'token' => $this->signOnlyOfficeConfig($payload, $secret),
+            ]);
+            $url = $response->json('fileUrl');
+            if (! $response->successful() || $response->json('endConvert') !== true || ! is_string($url) || ! $this->isAllowedOnlyOfficeUrl($url)) {
+                throw new DocumentConversionException('OnlyOffice belum menghasilkan PDF. Periksa layanan konversi dan aksesnya ke berkas pratinjau.');
+            }
+            $result = $http->get($url);
+            if (! $result->successful()) {
+                throw new DocumentConversionException('PDF hasil ekspor OnlyOffice belum dapat diunduh.');
+            }
+            File::put($destination, $result->body());
+
+            return;
+        }
         if (config('documents.renderer') === 'gotenberg') {
             $response = Http::connectTimeout(5)->timeout((int) config('documents.conversion_timeout'))
                 ->attach('files', file_get_contents($source), basename($source))
@@ -117,6 +149,16 @@ class DocumentPdfService
             ]);
             $process->run();
             $output = $directory.'/'.pathinfo($source, PATHINFO_FILENAME).'.pdf';
+            // Windows STATUS_STACK_BUFFER_OVERRUN (0xC0000409). Start a fresh
+            // profile in safe mode and discard any PDF left by the crashed process.
+            if (PHP_OS_FAMILY === 'Windows' && in_array($process->getExitCode(), [-1073740791, 3221226505], true)) {
+                logger()->warning('LibreOffice crashed during PDF export; retrying in safe mode.');
+                File::delete($output);
+                $process = $this->officeProcess($directory.'/recovery-profile', [
+                    '--safe-mode', '--headless', '--convert-to', 'pdf:writer_pdf_Export', '--outdir', $directory, $source,
+                ]);
+                $process->run();
+            }
             if (! $process->isSuccessful() || ! is_file($output)) {
                 logger()->warning('Office PDF conversion failed.', ['renderer' => 'libreoffice', 'exit_code' => $process->getExitCode()]);
                 throw new DocumentConversionException('Konversi dokumen belum berhasil. Penyebab belum dapat dipastikan; coba simpan ulang melalui Word atau hubungi administrator.');

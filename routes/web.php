@@ -133,6 +133,8 @@ Route::middleware(['auth'])->group(function () {
     // keduanya dipanggil langsung oleh OnlyOffice Document Server (server-to-server, tanpa
     // cookie sesi browser), sehingga tidak akan pernah lolos middleware 'auth'.
     Route::prefix('onlyoffice')->name('onlyoffice.')->group(function () {
+        Route::get('/save-status/{document}/{key}', [OnlyOfficeController::class, 'saveStatus'])
+            ->where('key', '[a-f0-9]{64}')->name('save-status');
         Route::get('/editor/{document}', [OnlyOfficeController::class, 'editor'])->name('editor');
     });
 
@@ -168,6 +170,9 @@ Route::middleware(['auth'])->group(function () {
 // 'download' diamankan dengan signed URL (dibuat oleh editor() untuk user yang sudah auth),
 // bukan session auth, karena yang memanggil route ini adalah Document Server, bukan browser.
 Route::prefix('onlyoffice')->name('onlyoffice.')->group(function () {
+    Route::get('/conversion-source/{key}', [OnlyOfficeController::class, 'conversionSource'])
+        ->where('key', '[a-f0-9]{64}')->middleware('signed')->name('conversion-source');
+
     Route::get('/download/{document}/{version}', [OnlyOfficeController::class, 'download'])
         ->name('download')
         ->middleware('signed');

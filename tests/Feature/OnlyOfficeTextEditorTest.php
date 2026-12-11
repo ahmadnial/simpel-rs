@@ -73,6 +73,8 @@ class OnlyOfficeTextEditorTest extends TestCase
     {
         [$user, $document] = $this->fixture();
         $config = $this->editorConfig($user, $document);
+        $statusUrl = route('onlyoffice.save-status', [$document, $config['document']['key']]);
+        $this->getJson($statusUrl)->assertOk()->assertExactJson(['receipt' => null]);
         $editedBytes = $this->validDocxBytes('Isi hasil penyuntingan');
         Http::fake([
             'https://office.example.test/*' => Http::response($editedBytes, 200, [
@@ -80,6 +82,7 @@ class OnlyOfficeTextEditorTest extends TestCase
             ]),
         ]);
         $this->postEditorCallback($config, 2)->assertOk()->assertExactJson(['error' => 0]);
+        $this->assertNotEmpty($this->getJson($statusUrl)->assertOk()->json('receipt'));
 
         $this->assertSame(1, $document->versions()->count());
         $latest = $document->currentVersion()->firstOrFail();
@@ -171,6 +174,7 @@ class OnlyOfficeTextEditorTest extends TestCase
         [$user, $document] = $this->fixture();
         $config = $this->editorConfig($user, $document);
         $document->update(['status' => Document::STATUS_DIAJUKAN]);
+        $this->getJson(route('onlyoffice.save-status', [$document, $config['document']['key']]))->assertConflict();
 
         $this->postEditorCallback($config, 2)->assertOk()->assertExactJson([
             'error' => 1,
@@ -190,6 +194,7 @@ class OnlyOfficeTextEditorTest extends TestCase
             ->assertRedirect(route('dokumen.show', $document))->assertSessionHasNoErrors();
 
         $this->get($config['document']['url'])->assertConflict();
+        $this->getJson(route('onlyoffice.save-status', [$document, $config['document']['key']]))->assertConflict();
         $this->saveFromEditor($config, $this->validDocxBytes('Suntingan tab lama'))->assertJsonPath('error', 1);
 
         $current = $document->currentVersion()->firstOrFail();

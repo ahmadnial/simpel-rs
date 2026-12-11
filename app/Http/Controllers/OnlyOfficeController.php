@@ -16,6 +16,8 @@ use Illuminate\Support\Str;
 
 class OnlyOfficeController extends Controller
 {
+    use \App\Support\OnlyOfficeRequests;
+
     protected DocumentService $documentService;
 
     public function __construct(DocumentService $documentService)
@@ -33,7 +35,7 @@ class OnlyOfficeController extends Controller
         $mode = $request->get('mode') === 'view' ? 'view' : 'edit';
         $user = auth()->user();
         if ($mode === 'edit') {
-            [$version, $documentKey] = DB::transaction(function () use ($document) {
+            [$version, $documentKey, $saveReceipt] = DB::transaction(function () use ($document) {
                 $locked = Document::whereKey($document->id)->lockForUpdate()->firstOrFail();
                 Gate::authorize('update', $locked);
                 $version = $locked->currentVersion()->firstOrFail();
@@ -44,10 +46,11 @@ class OnlyOfficeController extends Controller
                     $this->saveEditingSession($locked, bin2hex(random_bytes(32)), $sourceKey, false);
                 }
 
-                return [$version, $locked->onlyoffice_edit_key];
+                return [$version, $locked->onlyoffice_edit_key, $locked->onlyoffice_save_receipt];
             });
         } else {
             $version = $document->currentVersion()->firstOrFail();
+            $saveReceipt = null;
             $documentKey = 'view-'.$this->sourceKey($document, $version);
         }
 
@@ -99,7 +102,16 @@ class OnlyOfficeController extends Controller
 
         $onlyofficeConfig['token'] = $this->signOnlyOfficeConfig($onlyofficeConfig, $jwtSecret);
 
-        return view('onlyoffice.editor', compact('document', 'version', 'onlyofficeConfig'));
+        return view('onlyoffice.editor', compact('document', 'version', 'onlyofficeConfig', 'saveReceipt'));
+    }
+
+    public function saveStatus(Document $document, string $key)
+    {
+        Gate::authorize('view', $document);
+        abort_unless(! $document->isLocked() && $this->matchesEditingSession($document, $document->currentVersion, $key), 409);
+
+        return response()->json(['receipt' => $document->onlyoffice_save_receipt])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function download(Request $request, Document $document, $versionId)
@@ -116,6 +128,14 @@ class OnlyOfficeController extends Controller
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             'Content-Disposition' => 'inline; filename="'.$version->file_name.'"',
         ]);
+    }
+
+    public function conversionSource(string $key)
+    {
+        $path = Storage::disk('local')->path('temp_processed/'.$key.'.docx');
+        abort_unless(is_file($path), 404);
+
+        return response()->file($path, ['Cache-Control' => 'private, no-store']);
     }
 
     public function callback(Request $request, Document $document)
@@ -201,7 +221,7 @@ class OnlyOfficeController extends Controller
                 }
 
                 // Keep the key for tabs joining after a force save, and retire it on final save.
-                $this->saveEditingSession($locked, $editorKey, $this->sourceKey($locked, $current), $status === 2);
+                $this->saveEditingSession($locked, $editorKey, $this->sourceKey($locked, $current), $status === 2, (string) Str::uuid());
 
                 return response()->json(['error' => 0]);
             });
@@ -223,12 +243,13 @@ class OnlyOfficeController extends Controller
             && $document->onlyoffice_edit_source === $this->sourceKey($document, $version);
     }
 
-    private function saveEditingSession(Document $document, string $key, string $source, bool $finalized): void
+    private function saveEditingSession(Document $document, string $key, string $source, bool $finalized, ?string $receipt = null): void
     {
         Document::withoutTimestamps(fn () => $document->forceFill([
             'onlyoffice_edit_key' => $key,
             'onlyoffice_edit_source' => $source,
             'onlyoffice_edit_finalized' => $finalized,
+            'onlyoffice_save_receipt' => $receipt,
         ])->saveQuietly());
     }
 
@@ -279,37 +300,6 @@ class OnlyOfficeController extends Controller
         return is_array($payload) && is_string($payload['key'] ?? null) && is_int($payload['status'] ?? null)
             ? $payload
             : null;
-    }
-
-    private function isAllowedOnlyOfficeUrl(string $url): bool
-    {
-        $scheme = parse_url($url, PHP_URL_SCHEME);
-        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
-        $allowedHosts = collect(config('onlyoffice.allowed_hosts', []))
-            ->map(fn ($item) => strtolower(trim($item)))
-            ->filter();
-
-        return in_array($scheme, ['http', 'https'], true)
-            && $host !== ''
-            && $allowedHosts->contains($host);
-    }
-
-    /**
-     * Tanda-tangani payload konfigurasi editor dengan HS256 supaya Document Server mempercayai
-     * config yang dikirim front-end (wajib bila JWT diaktifkan di sisi OnlyOffice).
-     */
-    private function signOnlyOfficeConfig(array $payload, string $secret): string
-    {
-        $header = $this->base64UrlEncode(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
-        $body = $this->base64UrlEncode(json_encode($payload));
-        $signature = $this->base64UrlEncode(hash_hmac('sha256', "{$header}.{$body}", $secret, true));
-
-        return "{$header}.{$body}.{$signature}";
-    }
-
-    private function base64UrlEncode(string $data): string
-    {
-        return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
     }
 
     private function base64UrlDecode(string $data): string

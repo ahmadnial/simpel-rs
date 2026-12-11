@@ -207,6 +207,9 @@ class SigningCeremonyStateMachineTest extends TestCase
             ->assertOk()
             ->assertHeader('Content-Type', 'application/pdf')
             ->assertHeader('X-Document-SHA256', $ceremony->candidate_pdf_hash);
+
+        Storage::disk('local')->put($ceremony->candidate_pdf_path, '%PDF-changed');
+        $this->get(route('ttd.candidate', [$fixture['document'], $ceremony]))->assertConflict();
     }
 
     public function test_unavailable_signing_infrastructure_blocks_otp_before_a_ceremony_is_created(): void

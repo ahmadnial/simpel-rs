@@ -602,6 +602,7 @@ class DocumentController extends Controller
                 if (! $version->file_pdf_path) {
                     $snapshot = "documents/{$locked->id}/reviewed/{$version->id}-".Str::uuid().'.pdf';
                     abort_unless(Storage::disk('local')->put($snapshot, file_get_contents($review['pdf_path'])), 503, 'PDF yang diperiksa belum dapat disimpan. Coba lagi.');
+                    abort_unless(hash_equals($review['pdf_hash'], hash_file('sha256', Storage::disk('local')->path($snapshot))), 409, 'Salinan PDF berubah. Muat ulang pratinjau sebelum mengajukan.');
                     $version->update(['file_pdf_path' => $snapshot]);
                 } else {
                     abort_unless(Storage::disk('local')->path($version->file_pdf_path) === $review['pdf_path'], 422, 'PDF yang diperiksa berubah. Muat ulang pratinjau.');

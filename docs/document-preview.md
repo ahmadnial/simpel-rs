@@ -1,6 +1,6 @@
 # Upload Word dan preview PDF
 
-Alur pengajuan menggunakan halaman yang sudah ada: unggah Word → periksa PDF → unggah ulang bila perlu → ajukan. Upload pertama menyimpan draft, belum mengirim ke verifikator. Tidak ada migrasi database, antrean baru, atau perubahan alur persetujuan.
+Alur pengajuan menggunakan halaman yang sudah ada: unggah Word → periksa PDF → unggah ulang bila perlu → ajukan. Upload pertama menyimpan draft, belum mengirim ke verifikator. Saat deploy, jalankan migrasi Laravel untuk menambahkan tanda konfirmasi simpan OnlyOffice pada tabel documents.
 
 ## Perilaku
 
@@ -18,7 +18,7 @@ Alur pengajuan menggunakan halaman yang sudah ada: unggah Word → periksa PDF �
 
 ## Konversi dan operasi
 
-Gunakan satu renderer melalui `DOCUMENT_RENDERER=libreoffice` atau `gotenberg`. Tidak ada fallback ke HTML/DomPDF, karena hasilnya dapat mengubah layout tanpa diketahui pengguna. Kegagalan layanan ditampilkan sebagai kegagalan konversi, bukan otomatis menyalahkan berkas.
+Saat ONLYOFFICE_ENABLED=true, pratinjau dan PDF final memakai endpoint /converter pada server editor. Document Server harus dapat mengakses URL bertanda tangan /onlyoffice/conversion-source/. Saat editor dinonaktifkan, pilih renderer melalui `DOCUMENT_RENDERER=libreoffice` atau `gotenberg`. Tidak ada fallback ke HTML/DomPDF, karena hasilnya dapat mengubah layout tanpa diketahui pengguna. Kegagalan layanan ditampilkan sebagai kegagalan konversi, bukan otomatis menyalahkan berkas.
 
 Untuk LibreOffice lokal, atur `LIBREOFFICE_PATH` bila executable tidak berada pada lokasi standar. Untuk Gotenberg, atur `GOTENBERG_URL`. **Import DOC tetap membutuhkan LibreOffice lokal**, termasuk ketika PDF memakai Gotenberg. Atur batas PHP/web server agar upload 10 MB dapat diterima. Konversi dibatasi 60 detik; hindari timeout proxy yang lebih pendek.
 

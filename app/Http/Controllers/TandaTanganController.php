@@ -182,7 +182,10 @@ class TandaTanganController extends Controller
         abort_unless(in_array($ceremony->state, [SigningCeremony::STATE_AWAITING_USER_SIGNATURE, SigningCeremony::STATE_USER_SIGNED], true), 409);
         abort_unless($ceremony->candidate_pdf_path && Storage::disk('local')->exists($ceremony->candidate_pdf_path), 404);
 
-        return response()->file(Storage::disk('local')->path($ceremony->candidate_pdf_path), [
+        $path = Storage::disk('local')->path($ceremony->candidate_pdf_path);
+        abort_unless(hash_equals($ceremony->candidate_pdf_hash, hash_file('sha256', $path)), 409, 'Isi PDF kandidat berubah. Pratinjau pengesahan tidak dapat dibuka.');
+
+        return response()->file($path, [
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'inline; filename="final-candidate.pdf"',
             'Cache-Control' => 'no-store, private',
