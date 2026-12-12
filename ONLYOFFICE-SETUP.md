@@ -175,13 +175,14 @@ Laravel. Periksa juga respons `/healthcheck` dari VM SIMPEL-RS untuk
 memastikan Laravel bisa menjangkau layanan editor.
 
 Pada VM SIMPEL-RS, tinjau status migrasi dan terapkan migrasi sesi editor
-jika masih tertunda. Setelah menyiapkan konfigurasi Laravel, bangun ulang
+serta konfirmasi simpan jika masih tertunda. Setelah menyiapkan konfigurasi Laravel, bangun ulang
 cache sebagai akun deployment dan pastikan PHP-FPM dapat membacanya sesuai
 [panduan deployment](deploy/README.md).
 
 ```bash
 php artisan migrate:status
 php artisan migrate --force --path=database/migrations/2026_11_27_000001_add_onlyoffice_session_to_documents.php
+php artisan migrate --force --path=database/migrations/2026_12_12_000001_add_onlyoffice_save_receipt_to_documents.php
 php artisan config:cache
 ```
 

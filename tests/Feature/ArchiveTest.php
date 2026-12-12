@@ -93,6 +93,14 @@ class ArchiveTest extends TestCase
 
         $query = ['unit_id' => $legacy->id, 'document_type_id' => $type->id, 'search' => 'Pelayanan', 'tahun' => 2026];
         $headers = ['X-Archive-Fragment' => 'results'];
+        $this->get(route('arsip.index', ['tab' => 'folder']), $headers)
+            ->assertOk()->assertSee('18 dokumen')->assertSee('Instalasi Kardiologi')
+            ->assertDontSee('Pelayanan 01')->assertDontSee('page=2');
+        $this->get(route('arsip.index', ['tab' => 'folder'] + $query), $headers)
+            ->assertOk()->assertSeeText('16 dokumen')->assertSee('Semua unit')
+            ->assertSee($type->nama)->assertSee('Pelayanan 16')->assertSee('tab=folder')
+            ->assertDontSee('Pelayanan Terbatas Unit Lama')->assertDontSee('Pelayanan Kardiologi');
+
         $this->get(route('arsip.index', $query), $headers)
             ->assertOk()
             ->assertSeeText('16 dokumen')

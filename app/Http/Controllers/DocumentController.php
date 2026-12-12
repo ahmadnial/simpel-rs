@@ -31,20 +31,79 @@ class DocumentController extends Controller
     {
         $user = auth()->user();
 
-        $query = Document::where('pengusul_id', $user->id)
-            ->with(['documentType', 'unit', 'currentVersion']);
+        $finalStatuses = [
+            Document::STATUS_DITANDATANGANI,
+            Document::STATUS_DIPUBLIKASIKAN,
+            Document::STATUS_DIARSIPKAN,
+        ];
+        $query = Document::where(function ($query) use ($user, $finalStatuses) {
+            $query->where('pengusul_id', $user->id);
+            if ($user->unit_id) {
+                $query->orWhere(fn ($unitDocuments) => $unitDocuments
+                    ->where('unit_id', $user->unit_id)
+                    ->whereIn('status', $finalStatuses)
+                    ->accessibleBy($user));
+            }
+        });
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
+        $search = $request->string('search')->trim()->toString();
+        if ($search !== '') {
+            $query->where('judul', 'like', '%'.$search.'%');
+        }
+        $folderId = $request->integer('folder');
+        if ($folderId > 0) {
+            $query->where('document_type_id', $folderId);
         }
 
-        if ($request->filled('search')) {
-            $query->where('judul', 'like', '%'.$request->search.'%');
+        $statusCounts = (clone $query)->select('status')->selectRaw('COUNT(*) as total')
+            ->groupBy('status')->orderBy('status')->pluck('total', 'status');
+        $statusOptions = [];
+        $signedCount = $statusCounts->only($finalStatuses)->sum();
+        $status = $request->query('status');
+        if ($signedCount || $status === Document::STATUS_DITANDATANGANI) {
+            $statusOptions[Document::STATUS_DITANDATANGANI] = ['Sudah ditandatangani', $signedCount];
+        }
+        foreach ($statusCounts->except(Document::STATUS_DITANDATANGANI) as $value => $count) {
+            $statusOptions[$value] = [(new Document(['status' => $value]))->status_label, $count];
+        }
+        $statusOptions[Document::STATUS_DIPUBLIKASIKAN] ??= ['Dipublikasikan', 0];
+        if (is_string($status) && $status !== '') {
+            $statusOptions[$status] ??= [(new Document(['status' => $status]))->status_label, 0];
+            if ($status === Document::STATUS_DITANDATANGANI) {
+                $query->whereIn('status', $finalStatuses);
+            } else {
+                $query->where('status', $status);
+            }
         }
 
-        $documents = $query->latest()->paginate(10);
+        $filters = ['search' => $search !== '' ? $search : null, 'status' => is_string($status) ? $status : null];
+        $folder = $folderId > 0 ? DocumentType::findOrFail($folderId) : null;
+        $folders = collect();
+        $documents = null;
+        if ($folder) {
+            $documents = $query->with('currentVersion')->orderBy('status')->latest()->orderByDesc('id')
+                ->cursorPaginate(24)->appends($filters + ['folder' => $folder->id]);
+        } else {
+            $counts = $query->select('document_type_id')->selectRaw('COUNT(*) as total')
+                ->groupBy('document_type_id')->pluck('total', 'document_type_id');
+            $folders = DocumentType::whereIn('id', $counts->keys())->orderBy('nama')->get()
+                ->map(fn ($type) => ['type' => $type, 'count' => $counts[$type->id]]);
+        }
+        $total = filled($status) && is_string($status)
+            ? ($statusOptions[$status][1] ?? 0)
+            : $statusCounts->sum();
 
-        return view('dokumen.index', compact('documents'));
+        return view($request->ajax() ? 'dokumen.partials.index-results' : 'dokumen.index', [
+            'documents' => $documents,
+            'folder' => $folder,
+            'folders' => $folders,
+            'filters' => $filters,
+            'total' => (int) $total,
+            'finalStatuses' => $finalStatuses,
+            'search' => $search,
+            'status' => $status,
+            'statusOptions' => $statusOptions,
+        ]);
     }
 
     public function create()

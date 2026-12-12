@@ -15,6 +15,7 @@ class ArsipController extends Controller
     public function index(Request $request, UnitDirectory $directory)
     {
         $partial = $request->header('X-Archive-Fragment') === 'results';
+        $folderMode = $request->query('tab') === 'folder';
         $units = $directory->groups();
         $unitsById = [];
         foreach ($units as $group) {
@@ -60,7 +61,7 @@ class ArsipController extends Controller
 
         if ($unitId) {
             $query->whereIn('documents.unit_id', $unit['ids'] ?? [$unitId]);
-        } else {
+        } elseif (! $folderMode) {
             $query->join('units', 'units.id', '=', 'documents.unit_id');
             $cases = [];
             $bindings = [];
@@ -83,10 +84,29 @@ class ArsipController extends Controller
             $query->whereBetween('documents.tanggal_surat', [sprintf('%04d-01-01', $year), sprintf('%04d-12-31', $year)]);
         }
 
-        $documents = $query->latest('documents.tanggal_surat')->orderByDesc('documents.id')
-            ->paginate(15)->appends($filters);
-        $groups = $documents->getCollection()->groupBy(fn (Document $document) => $unitsById[$document->unit_id]['id'] ?? $document->unit_id);
-        $data = compact('documents', 'filters', 'groups', 'unitsById');
+        $documents = null;
+        $groups = collect();
+        $folders = collect();
+        if ($folderMode && ! $unitId) {
+            $counts = $query->select('documents.unit_id')->selectRaw('COUNT(*) AS total')
+                ->groupBy('documents.unit_id')->pluck('total', 'unit_id');
+            foreach ($units as $group) {
+                $count = $counts->only($group['ids']->all())->sum();
+                if ($count) {
+                    $folders->push(['id' => $group['id'], 'name' => $group['name'], 'count' => $count]);
+                }
+            }
+        } else {
+            if ($folderMode) {
+                $query->orderBy('documents.document_type_id');
+            }
+            $documents = $query->latest('documents.tanggal_surat')->orderByDesc('documents.id')
+                ->paginate(15)->appends($filters + ($folderMode ? ['tab' => 'folder'] : []));
+            $groups = $documents->getCollection()->groupBy(fn (Document $document) => $folderMode
+                ? $document->document_type_id
+                : ($unitsById[$document->unit_id]['id'] ?? $document->unit_id));
+        }
+        $data = compact('documents', 'filters', 'groups', 'unitsById', 'folders', 'folderMode', 'unit');
         if (! $partial) {
             $data['units'] = $units;
             $data['documentTypes'] = DocumentType::orderBy('urutan')->orderBy('nama')->get(['id', 'nama']);

@@ -3,7 +3,7 @@ import registerSelect2 from 'select2';
 import 'select2/dist/css/select2.css';
 import '../css/live-select.css';
 
-export function initLiveFilters(page, fragmentHeader, { fragment = 'results', pageParam } = {}) {
+export function initLiveFilters(page, fragmentHeader, { fragment = 'results', pageParam, onApplied } = {}) {
     if (!page) return;
     registerSelect2(window, $);
 
@@ -110,6 +110,7 @@ export function initLiveFilters(page, fragmentHeader, { fragment = 'results', pa
             target.replaceWith(replacement);
             if (!region) results = replacement;
             syncFilters(url, replacement);
+            onApplied?.(form);
             const appliedUrl = filterUrl();
             appliedFilters = appliedUrl.search;
             appliedSearch = appliedUrl.searchParams.get('search');

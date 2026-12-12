@@ -164,6 +164,67 @@ class RevisionPreviewRegressionTest extends TestCase
         $this->assertSame($upper->id, $document->verifications()->where('status', 'menunggu')->firstOrFail()->workflow_step_id);
     }
 
+    public function test_index_filters_signed_unit_documents_and_returns_published_results_over_ajax(): void
+    {
+        $document = $this->upload();
+        $document->update(['judul' => 'Rekam Medis sendiri', 'status' => Document::STATUS_DITANDATANGANI]);
+        $peer = User::factory()->create(['unit_id' => $document->unit_id]);
+        $otherUnit = Unit::create(['nama' => 'Unit lain', 'kode' => 'LAIN', 'urutan' => 2]);
+        foreach ([
+            ['Rekam Medis publikasi', Document::STATUS_DIPUBLIKASIKAN, $document->unit_id],
+            ['Rekam Medis arsip', Document::STATUS_DIARSIPKAN, $document->unit_id],
+            ['Draft rekan kerja', Document::STATUS_DRAFT, $document->unit_id],
+            ['Dokumen unit lain', Document::STATUS_DIPUBLIKASIKAN, $otherUnit->id],
+        ] as [$title, $status, $unitId]) {
+            Document::create([
+                'judul' => $title, 'status' => $status, 'unit_id' => $unitId,
+                'pengusul_id' => $peer->id, 'document_type_id' => $this->type->id,
+                'visibility_scope' => 'terbatas',
+            ]);
+        }
+
+        $this->get(route('dokumen.index', ['status' => Document::STATUS_DITANDATANGANI]))
+            ->assertOk()->assertSee('3 dokumen')->assertSee('data-folder-nav', false)
+            ->assertDontSee('Rekam Medis publikasi')->assertDontSee('Muat dokumen berikutnya');
+
+        $this->get(route('dokumen.index', ['folder' => $this->type->id, 'status' => Document::STATUS_DITANDATANGANI]))
+            ->assertOk()->assertSee('3 dokumen')->assertSee('Sudah ditandatangani (3)')
+            ->assertSee('Rekam Medis publikasi')->assertSee('Rekam Medis arsip')
+            ->assertDontSee('Draft rekan kerja')->assertDontSee('Dokumen unit lain');
+
+        $this->get(route('dokumen.index'))
+            ->assertOk()->assertDontSee('Draft rekan kerja')->assertDontSee('Dokumen unit lain');
+
+        $this->get(route('dokumen.index', ['folder' => $this->type->id, 'search' => 'Rekam', 'status' => Document::STATUS_DIPUBLIKASIKAN]), [
+            'X-Requested-With' => 'XMLHttpRequest',
+        ])->assertOk()->assertViewIs('dokumen.partials.index-results')
+            ->assertSee('1 dokumen')->assertSee('Dipublikasikan (1)')
+            ->assertSee('Rekam Medis publikasi')->assertDontSee('Rekam Medis arsip')
+            ->assertDontSee('Dokumen unit lain');
+    }
+
+    public function test_folder_totals_cover_all_documents_and_next_batch_does_not_repeat_documents(): void
+    {
+        for ($index = 1; $index <= 26; $index++) {
+            Document::create([
+                'judul' => "Dokumen uji {$index}", 'status' => Document::STATUS_DRAFT,
+                'unit_id' => $this->proposer->unit_id, 'pengusul_id' => $this->proposer->id,
+                'document_type_id' => $this->type->id, 'visibility_scope' => 'terbatas',
+            ]);
+        }
+
+        $this->get(route('dokumen.index'))->assertOk()->assertSee('26 dokumen')->assertDontSee('Dokumen uji');
+        $response = $this->get(route('dokumen.index', ['folder' => $this->type->id]))
+            ->assertOk()->assertSee('26 dokumen')->assertSee('Muat dokumen berikutnya');
+        $documents = $response->viewData('documents');
+        $this->assertCount(24, $documents);
+
+        $next = $this->get($documents->nextPageUrl(), ['X-Requested-With' => 'XMLHttpRequest'])
+            ->assertOk()->assertDontSee('Muat dokumen berikutnya')->viewData('documents');
+        $this->assertCount(2, $next);
+        $this->assertEmpty(array_intersect($documents->pluck('id')->all(), $next->pluck('id')->all()));
+    }
+
     public function test_receipt_is_invalidated_when_document_metadata_changes(): void
     {
         $document = $this->upload();
