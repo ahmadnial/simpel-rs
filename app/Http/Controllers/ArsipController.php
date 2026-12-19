@@ -40,6 +40,7 @@ class ArsipController extends Controller
             ->select([
                 'documents.id', 'documents.judul', 'documents.nomor_surat', 'documents.tanggal_surat',
                 'documents.document_type_id', 'documents.unit_id', 'documents.visibility_scope',
+                'documents.status', 'documents.created_at',
             ])
             // SQL Server projects the numeric flag returned by CASE.
             ->selectRaw('CASE WHEN EXISTS (
@@ -81,7 +82,12 @@ class ArsipController extends Controller
         }
 
         if ($year) {
-            $query->whereBetween('documents.tanggal_surat', [sprintf('%04d-01-01', $year), sprintf('%04d-12-31', $year)]);
+            $query->where(function ($dated) use ($year) {
+                $dated->whereBetween('documents.tanggal_surat', [sprintf('%04d-01-01', $year), sprintf('%04d-12-31', $year)])
+                    ->orWhere(fn ($internal) => $internal
+                        ->where('documents.status', Document::STATUS_ARSIP_INTERNAL)
+                        ->whereYear('documents.created_at', $year));
+            });
         }
 
         $documents = null;
@@ -100,7 +106,7 @@ class ArsipController extends Controller
             if ($folderMode) {
                 $query->orderBy('documents.document_type_id');
             }
-            $documents = $query->latest('documents.tanggal_surat')->orderByDesc('documents.id')
+            $documents = $query->orderByRaw('CASE WHEN documents.status = ? THEN documents.created_at ELSE documents.tanggal_surat END DESC', [Document::STATUS_ARSIP_INTERNAL])->orderByDesc('documents.id')
                 ->paginate(15)->appends($filters + ($folderMode ? ['tab' => 'folder'] : []));
             $groups = $documents->getCollection()->groupBy(fn (Document $document) => $folderMode
                 ? $document->document_type_id
@@ -122,7 +128,12 @@ class ArsipController extends Controller
 
     private function visibleArchives(User $user): Builder
     {
-        return Document::whereIn('documents.status', [Document::STATUS_DIPUBLIKASIKAN, Document::STATUS_DIARSIPKAN])
+        return Document::where(function ($query) {
+            $query->whereIn('documents.status', [Document::STATUS_DIPUBLIKASIKAN, Document::STATUS_DIARSIPKAN])
+                ->orWhere(fn ($internal) => $internal
+                    ->where('documents.status', Document::STATUS_ARSIP_INTERNAL)
+                    ->where('documents.visibility_scope', 'terbatas'));
+        })
             ->accessibleBy($user);
     }
 
@@ -133,6 +144,10 @@ class ArsipController extends Controller
             403,
             'Anda tidak memiliki hak akses untuk melihat dokumen arsip ini.'
         );
+
+        if ($document->isInternalArchive()) {
+            return redirect()->route('dokumen.show', $document);
+        }
 
         $document->load([
             'documentType', 'unit', 'pengusul',

@@ -5,10 +5,12 @@ namespace App\Http\Controllers;
 use App\Exceptions\DocumentConversionException;
 use App\Models\Document;
 use App\Models\DocumentType;
+use App\Models\DocumentVersion;
 use App\Models\User;
 use App\Services\DocumentPdfService;
 use App\Services\DocumentService;
 use App\Services\DocxTemplateProcessor;
+use App\Services\WordDocumentNormalizer;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
@@ -30,6 +32,7 @@ class DocumentController extends Controller
     public function index(Request $request)
     {
         $user = auth()->user();
+        $this->recoverInternalArchives($request);
 
         $finalStatuses = [
             Document::STATUS_DITANDATANGANI,
@@ -41,7 +44,7 @@ class DocumentController extends Controller
             if ($user->unit_id) {
                 $query->orWhere(fn ($unitDocuments) => $unitDocuments
                     ->where('unit_id', $user->unit_id)
-                    ->whereIn('status', $finalStatuses)
+                    ->whereIn('status', [...$finalStatuses, Document::STATUS_ARSIP_INTERNAL])
                     ->accessibleBy($user));
             }
         });
@@ -147,11 +150,11 @@ class DocumentController extends Controller
             'keterangan' => 'nullable|string',
             'file_dokumen' => 'required|file|max:10240',
             'submit_mode' => 'nullable|in:ajukan,internal',
-            'verifikator_ids' => 'nullable|array',
-            'verifikator_ids.*' => ['exists:users,id', $this->verifikatorRule()],
+            'verifikator_ids' => 'exclude_if:submit_mode,internal|nullable|array',
+            'verifikator_ids.*' => ['exclude_if:submit_mode,internal', 'exists:users,id', $this->verifikatorRule()],
             // Dipakai saat tahap 1 workflow jenis naskah ini sudah otomatis (pool/role_nama) —
             // tidak ada picker manual untuk dipilih, cukup konfirmasi mau langsung diajukan.
-            'ajukan_langsung' => 'nullable|boolean',
+            'ajukan_langsung' => 'exclude_if:submit_mode,internal|nullable|boolean',
             'is_rahasia' => 'nullable|boolean',
         ], $this->uploadMessages());
 
@@ -171,6 +174,7 @@ class DocumentController extends Controller
                 'perihal' => $validated['perihal'] ?? null,
                 'keterangan' => $validated['keterangan'] ?? null,
                 'is_rahasia' => $request->boolean('is_rahasia'),
+                'submit_mode' => $wantsAjukan ? 'ajukan' : 'internal',
             ], $request->file('file_dokumen'));
         } catch (DocumentConversionException $exception) {
             if ($request->expectsJson()) {
@@ -180,15 +184,54 @@ class DocumentController extends Controller
             return back()->withInput()->withErrors(['file_dokumen' => $exception->getMessage()]);
         }
 
-        $request->session()->put('document_submission.'.$document->id, [
-            'verifikator_ids' => $verifikatorIds,
-            'submit_mode' => $wantsAjukan ? 'ajukan' : 'internal',
-        ]);
         if ($wantsAjukan) {
+            $request->session()->put('document_submission.'.$document->id, [
+                'verifikator_ids' => $verifikatorIds,
+                'submit_mode' => 'ajukan',
+            ]);
             return redirect()->route('dokumen.show', $document)->with('success', 'Dokumen tersimpan sebagai draft. Periksa pratinjau, lalu ajukan jika sudah sesuai.');
         }
 
         return redirect()->route('dokumen.show', $document)->with('success', 'Dokumen tersimpan sebagai Arsip Internal Unit.');
+    }
+
+    public function previewUpload(Request $request, WordDocumentNormalizer $normalizer, DocxTemplateProcessor $processor)
+    {
+        Gate::authorize('create', Document::class);
+        $this->requireProposerUnitId();
+        $validated = $request->validate([
+            'file_dokumen' => 'required|file|max:10240',
+            'judul' => 'nullable|string|max:255',
+            'perihal' => 'nullable|string|max:255',
+            'submit_mode' => 'nullable|in:ajukan,internal',
+        ], $this->uploadMessages());
+
+        $user = $request->user();
+        $document = new Document([
+            'judul' => $validated['judul'] ?? null,
+            'perihal' => $validated['perihal'] ?? null,
+            'status' => ($validated['submit_mode'] ?? 'ajukan') === 'internal'
+                ? Document::STATUS_ARSIP_INTERNAL
+                : Document::STATUS_DRAFT,
+        ]);
+        $document->setRelation('pengusul', $user);
+        $document->setRelation('unit', $user->unit);
+        $document->setRelation('signature', null);
+        $normalized = $normalizer->normalize($request->file('file_dokumen'));
+        try {
+            $source = $normalized['file']->getRealPath();
+            $inspection = $document->isInternalArchive() ? null : $processor->inspect($source);
+            $processed = $processor->process($source, $document);
+            $pdfPath = $this->pdfService->render($processed, $document, new DocumentVersion);
+
+            return $this->previewPdfResponse($pdfPath, [
+                'Content-Type' => 'application/pdf',
+                'Cache-Control' => 'private, no-store',
+                'X-Preview-Request-Id' => (string) Str::uuid(),
+            ], $inspection);
+        } finally {
+            $normalizer->cleanup($normalized['cleanup_dir']);
+        }
     }
 
     public function show(Document $document)
@@ -198,6 +241,7 @@ class DocumentController extends Controller
             403,
             'Anda tidak memiliki hak akses untuk melihat naskah dinas ini.'
         );
+        $this->recoverInternalArchives(request(), $document);
 
         $document->load([
             'documentType', 'unit', 'pengusul',
@@ -211,6 +255,10 @@ class DocumentController extends Controller
         // Khusus role 'asesor_internal' — pool tahap 1 yang dipilih manual pengusul dengan
         // semantik "salah satu approve = sah". Bukan semua pemegang permission dokumen.verifikasi
         // (yang juga mencakup verifikator role_nama-driven di tahap-tahap lain).
+        if ($document->isInternalArchive()) {
+            return view('dokumen.show', compact('document'));
+        }
+
         $verifikators = User::role('asesor_internal')
             ->where('is_active', true)
             ->where('id', '!=', auth()->id())
@@ -220,6 +268,28 @@ class DocumentController extends Controller
         $workflowChain = $this->documentService->getWorkflowChainPreview($document->documentType, $document->unit_id, $firstStepInfo['template']);
 
         return view('dokumen.show', compact('document', 'verifikators', 'firstStepInfo', 'workflowChain'));
+    }
+
+    /**
+     * Recover the old upload choice when it is still available in the owner's session.
+     */
+    private function recoverInternalArchives(Request $request, ?Document $document = null): void
+    {
+        foreach ($request->session()->get('document_submission', []) as $id => $submission) {
+            if (($submission['submit_mode'] ?? null) !== 'internal' || ($document && (int) $id !== $document->id)) {
+                continue;
+            }
+            $updated = Document::whereKey($id)
+                ->where('pengusul_id', $request->user()->id)
+                ->where('status', Document::STATUS_DRAFT)
+                ->whereNull('diajukan_at')
+                ->whereDoesntHave('verifications')
+                ->update(['status' => Document::STATUS_ARSIP_INTERNAL, 'workflow_template_id' => null, 'current_step' => 0]);
+            if ($updated && $document) {
+                $document->refresh();
+            }
+            $request->session()->forget('document_submission.'.$id);
+        }
     }
 
     public function updateTitle(Request $request, Document $document)
@@ -288,7 +358,7 @@ class DocumentController extends Controller
             @unlink($tempFile);
         }
 
-        return redirect()->route('dokumen.show', $document)->with('success', 'Perubahan naskah dinas berhasil disimpan. Periksa pratinjau sebelum mengajukan.');
+        return redirect()->route('dokumen.show', $document)->with('success', $document->isInternalArchive() ? 'Perubahan dokumen arsip berhasil disimpan.' : 'Perubahan naskah dinas berhasil disimpan. Periksa pratinjau sebelum mengajukan.');
     }
 
     /**
@@ -520,6 +590,7 @@ class DocumentController extends Controller
     public function preview(Document $document, $versionId = null)
     {
         abort_unless($document->isAccessibleBy(auth()->user()), 403, 'Anda tidak memiliki hak akses untuk melihat naskah dinas ini.');
+        $this->recoverInternalArchives(request(), $document);
 
         $version = $versionId ? $document->versions()->find($versionId) : $document->currentVersion;
         if (! $version) {
@@ -542,13 +613,13 @@ class DocumentController extends Controller
     public function previewPdf(Request $request, Document $document, $versionId = null)
     {
         abort_unless($document->isAccessibleBy($request->user()), 403);
+        $this->recoverInternalArchives($request, $document);
         $version = $versionId ? $document->versions()->findOrFail($versionId) : $document->currentVersion;
         abort_unless($version, 404, 'File versi tidak ditemukan.');
         $headers = ['Content-Type' => 'application/pdf', 'Cache-Control' => 'private, no-store', 'X-Preview-Request-Id' => (string) Str::uuid()];
-        $reviewable = $version->id === $document->currentVersion?->id && $request->user()->can('update', $document);
+        $reviewable = ! $document->isInternalArchive() && $version->id === $document->currentVersion?->id && $request->user()->can('update', $document);
         $source = null;
         $inspection = null;
-        $warnings = [];
         $official = $document->signature;
         if ($official && $official->document_version_id === $version->id && $official->file_signed_path) {
             // An official PDF must not depend on a source file or converter still being available.
@@ -558,7 +629,7 @@ class DocumentController extends Controller
         } else {
             $source = $this->documentService->ensureDocxFileExists($document, $version);
             $processor = app(DocxTemplateProcessor::class);
-            $inspection = $processor->inspect($source);
+            $inspection = $document->isInternalArchive() ? null : $processor->inspect($source);
             $processed = $processor->process($source, $document, $request->boolean('markers', true));
             $pdfPath = $this->pdfService->render($processed, $document, $version);
         }
@@ -580,7 +651,13 @@ class DocumentController extends Controller
                 ], JSON_THROW_ON_ERROR));
             }
         }
+        return $this->previewPdfResponse($pdfPath, $headers, $inspection);
+    }
+
+    private function previewPdfResponse(string $pdfPath, array $headers, ?array $inspection)
+    {
         abort_unless(is_file($pdfPath), 404, 'PDF tidak ditemukan. Hubungi administrator.');
+        $warnings = [];
         if ($inspection && ! $inspection['has_qr']) {
             $warnings[] = 'Variabel QR belum ditemukan; posisi QR pengesahan belum dapat diperiksa.';
         }
@@ -590,12 +667,13 @@ class DocumentController extends Controller
         $headers['X-Preview-Bytes'] = (string) filesize($pdfPath);
         $headers['X-Preview-Warnings'] = rawurlencode(implode(' ', array_merge($warnings, $this->pdfService->warnings($pdfPath))));
 
-        return response()->file($pdfPath, $headers);
+        return response()->file($pdfPath, $headers)->setPrivate();
     }
 
     public function uploadVersi(Request $request, Document $document)
     {
         Gate::authorize('update', $document);
+        $this->recoverInternalArchives($request, $document);
 
         $request->validate([
             'file_dokumen' => 'required|file|max:10240',
@@ -612,12 +690,14 @@ class DocumentController extends Controller
             return back()->withInput()->withErrors(['file_dokumen' => $exception->getMessage()]);
         }
 
-        return redirect()->route('dokumen.show', $document)->with('success', 'Berkas tersimpan. Periksa pratinjau terbaru sebelum mengajukan.');
+        return redirect()->route('dokumen.show', $document)->with('success', $document->isInternalArchive() ? 'Berkas arsip tersimpan.' : 'Berkas tersimpan. Periksa pratinjau terbaru sebelum mengajukan.');
     }
 
     public function ajukan(Request $request, Document $document)
     {
         Gate::authorize('update', $document);
+        $this->recoverInternalArchives($request, $document);
+        abort_if($document->isInternalArchive(), 403, 'Dokumen ini disimpan sebagai arsip internal unit.');
 
         $validated = $request->validate([
             'verifikator_ids' => 'nullable|array',
@@ -643,6 +723,7 @@ class DocumentController extends Controller
             DB::transaction(function () use ($document, $request, $review, $verifikatorIds, &$snapshot) {
                 $locked = Document::whereKey($document->id)->lockForUpdate()->firstOrFail();
                 Gate::authorize('update', $locked);
+                abort_if($locked->isInternalArchive(), 403, 'Dokumen ini disimpan sebagai arsip internal unit.');
                 $version = $locked->currentVersion;
                 $source = $version ? Storage::disk('local')->path($version->file_path) : null;
                 $valid = ($review['user_id'] ?? null) === $request->user()->id
@@ -735,6 +816,7 @@ class DocumentController extends Controller
             403,
             'Anda tidak memiliki hak akses untuk mengunduh naskah dinas ini.'
         );
+        $this->recoverInternalArchives(request(), $document);
 
         $version = $versionId ? $document->versions()->find($versionId) : $document->currentVersion;
         $version = $version ?? $document->currentVersion ?? $document->versions()->first();
@@ -757,7 +839,7 @@ class DocumentController extends Controller
             $pdfPath = $this->pdfService->render($processed, $document, $version);
         }
 
-        $suffix = $document->signature ? '_TTE' : '_DRAFT';
+        $suffix = $document->signature ? '_TTE' : ($document->isInternalArchive() ? '_ARSIP' : '_DRAFT');
         $safeFilename = Str::slug($document->nomor_surat ?? $document->judul).$suffix.'.pdf';
 
         return response()->download($pdfPath, $safeFilename, [

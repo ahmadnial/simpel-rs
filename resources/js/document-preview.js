@@ -17,7 +17,12 @@ export function initDocumentPreviews(root = document) {
         const open = preview.querySelector('[data-preview-open]');
         const markers = preview.querySelector('[data-preview-markers]');
         const pages = preview.querySelector('[data-preview-pages]');
+        const pageCount = preview.querySelector('[data-preview-page-count]');
         const reviewable = preview.dataset.reviewable === '1';
+        const uploadForm = preview.dataset.uploadForm ? document.querySelector(preview.dataset.uploadForm) : null;
+        const uploadInput = uploadForm?.querySelector('input[name="file_dokumen"]');
+        const empty = preview.querySelector('[data-preview-empty]');
+        const filename = preview.querySelector('[data-preview-filename]');
         let sequence = 0;
         let controller;
         let objectUrl;
@@ -48,6 +53,7 @@ export function initDocumentPreviews(root = document) {
             if (objectUrl) URL.revokeObjectURL(objectUrl);
             objectUrl = undefined;
             open.hidden = true;
+            open.removeAttribute('href');
             setReview();
         }
         function replacementMessage() {
@@ -58,6 +64,25 @@ export function initDocumentPreviews(root = document) {
             if (replacementSelected) return;
             const current = ++sequence;
             stop();
+            let uploadData;
+            if (uploadInput) {
+                const file = uploadInput.files[0];
+                filename.textContent = file?.name || 'Belum ada berkas';
+                empty.hidden = !!file;
+                pageCount.hidden = true;
+                warnings.hidden = true;
+                if (!file || !uploadInput.validity.valid) {
+                    status.textContent = file ? uploadInput.validationMessage : '';
+                    retry.hidden = true;
+                    return;
+                }
+                uploadData = new FormData();
+                uploadData.append('file_dokumen', file);
+                for (const name of ['_token', 'judul', 'perihal']) {
+                    uploadData.append(name, uploadForm.elements.namedItem(name)?.value ?? '');
+                }
+                uploadData.append('submit_mode', uploadForm.elements.namedItem('submit_mode').value);
+            }
             const requestController = new AbortController();
             controller = requestController;
             const signal = requestController.signal;
@@ -65,7 +90,6 @@ export function initDocumentPreviews(root = document) {
             retry.hidden = false;
             warnings.hidden = true;
             status.textContent = 'Menyiapkan PDF…';
-            const pageCount = preview.querySelector('[data-preview-page-count]');
             if (pageCount) pageCount.textContent = 'PDF';
             let requestId = '';
             function fail(message) {
@@ -90,6 +114,7 @@ export function initDocumentPreviews(root = document) {
                 const response = await fetch(url, {
                     headers: { Accept: 'application/json' },
                     credentials: 'same-origin', cache: 'no-store', signal,
+                    ...(uploadData ? { method: 'POST', body: uploadData } : {}),
                 });
                 if (current !== sequence) return;
                 requestId = response.headers.get('X-Preview-Request-Id') || '';
@@ -103,8 +128,9 @@ export function initDocumentPreviews(root = document) {
                         return;
                     }
                     const error = await response.json().catch(() => ({}));
-                    if (response.status === 401) throw new Error('Sesi telah berakhir. Muat ulang halaman dan masuk kembali.');
-                    throw new Error(error.message || 'Pratinjau belum dapat dimuat. Coba lagi atau hubungi administrator.');
+                    if (response.status === 401 || response.status === 419) throw new Error('Sesi telah berakhir. Muat ulang halaman dan masuk kembali.');
+                    if (response.status === 413) throw new Error('Ukuran berkas melebihi batas upload server.');
+                    throw new Error(error.errors?.file_dokumen?.[0] || error.message || 'Pratinjau belum dapat dimuat. Coba lagi atau hubungi administrator.');
                 }
                 if (!response.headers.get('content-type')?.includes('application/pdf')) {
                     throw new Error('Sesi mungkin telah berakhir. Muat ulang halaman untuk melanjutkan.');
@@ -153,6 +179,7 @@ export function initDocumentPreviews(root = document) {
                 const ready = () => {
                     if (current !== sequence) return;
                     clearTimers();
+                    if (uploadInput && pageCount) pageCount.hidden = false;
                     setReview(token);
                     const missingReceipt = reviewable && !token;
                     status.textContent = missingReceipt
@@ -161,12 +188,12 @@ export function initDocumentPreviews(root = document) {
                     retry.textContent = 'Coba lagi';
                     retry.hidden = !missingReceipt;
                 };
-                if (reviewable) {
+                if (pages) {
                     const { renderPdfPreview } = await import('./pdf-preview-viewer');
                     if (current !== sequence) return;
                     pages.hidden = false;
                     const dispose = await renderPdfPreview(pages, blob, {
-                        signal, showMarkers: markers?.checked ?? true,
+                        signal, showMarkers: uploadData ? uploadData.get('submit_mode') !== 'internal' : (markers?.checked ?? true),
                         onReady: ready,
                         onError: () => {
                             if (current !== sequence) return;
@@ -191,6 +218,32 @@ export function initDocumentPreviews(root = document) {
         }
         markers?.addEventListener('change', () => load());
         retry.addEventListener('click', () => load());
+        if (uploadInput) {
+            uploadInput.addEventListener('change', () => load());
+            uploadForm.querySelectorAll('input[name="submit_mode"]').forEach(input => {
+                input.addEventListener('change', () => {
+                    if (uploadInput.files.length) load();
+                });
+            });
+            for (const name of ['judul', 'perihal']) {
+                uploadForm.elements.namedItem(name)?.addEventListener('input', () => {
+                    if (!uploadInput.files.length || !uploadInput.validity.valid) return;
+                    ++sequence;
+                    stop();
+                    pageCount.hidden = true;
+                    warnings.hidden = true;
+                    retry.hidden = true;
+                    status.textContent = 'Memperbarui pratinjau…';
+                    schedule(() => load(), 800);
+                });
+            }
+            uploadForm.addEventListener('submit', () => {
+                ++sequence;
+                stop();
+                retry.hidden = true;
+                status.textContent = 'Mengunggah dokumen…';
+            });
+        }
         const replacementInputs = () => [...root.querySelectorAll('[data-document-reupload] input[type="file"]')];
         if (reviewable) {
             root.querySelectorAll('[data-document-reupload]').forEach(form => {
@@ -213,6 +266,11 @@ export function initDocumentPreviews(root = document) {
         window.addEventListener('pagehide', () => { ++sequence; stop(); });
         window.addEventListener('pageshow', (event) => {
             if (!event.persisted) return;
+            if (uploadInput) {
+                uploadForm.querySelector('button[type="submit"]').disabled = !uploadInput.validity.valid && uploadInput.files.length > 0;
+                load();
+                return;
+            }
             root.querySelectorAll('[data-document-reupload] button[type="submit"]').forEach(button => { button.disabled = false; });
             replacementSelected = replacementInputs().some(input => input.files.length > 0);
             if (replacementSelected) replacementMessage();

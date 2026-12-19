@@ -67,6 +67,7 @@ Route::middleware(['auth'])->group(function () {
     Route::prefix('dokumen')->name('dokumen.')->group(function () {
         Route::get('/', [DocumentController::class, 'index'])->name('index');
         Route::get('/buat', [DocumentController::class, 'create'])->name('create');
+        Route::post('/preview-upload', [DocumentController::class, 'previewUpload'])->name('preview-upload');
         Route::post('/', [DocumentController::class, 'store'])->name('store');
         Route::get('/{document}', [DocumentController::class, 'show'])->name('show');
         Route::patch('/{document}/judul', [DocumentController::class, 'updateTitle'])->name('update-title');

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Exceptions\DocumentConversionException;
 use App\Models\Document;
 use App\Models\DocumentType;
+use App\Models\DocumentVersion;
 use App\Models\Unit;
 use App\Models\User;
 use App\Models\WorkflowStep;
@@ -99,6 +100,183 @@ class DocumentUploadPreviewTest extends TestCase
         $this->assertSame('%PDF-1.4 reviewed document', Storage::disk('local')->get($document->fresh()->currentVersion->file_pdf_path));
         $this->getJson(route('dokumen.preview-pdf', [$document, $document->fresh()->currentVersion->id]))->assertOk();
         Http::assertSentCount(1);
+    }
+
+    public function test_selected_file_has_a_pdf_preview_before_any_document_is_saved(): void
+    {
+        $this->get(route('dokumen.create'))->assertOk()
+            ->assertSee(route('dokumen.preview-upload'))
+            ->assertSee('data-upload-form="#document-create-form"', false);
+        $file = $this->wordUpload('<w:p><w:r><w:t>${judul}</w:t></w:r></w:p>');
+
+        $response = $this->postJson(route('dokumen.preview-upload'), [
+            'file_dokumen' => $file,
+            'submit_mode' => 'ajukan',
+            'judul' => 'Judul sebelum disimpan',
+        ]);
+        $response->assertOk()->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Cache-Control', 'no-store, private')
+            ->assertHeaderMissing('X-Document-Review');
+        $this->assertStringContainsString('Variabel QR belum ditemukan', rawurldecode($response->headers->get('X-Preview-Warnings')));
+        $this->assertSame(0, Document::count());
+        $this->assertSame(0, DocumentVersion::count());
+        $processed = Storage::disk('local')->allFiles('temp_processed');
+        $this->assertCount(1, $processed);
+        $zip = new \ZipArchive;
+        $zip->open(Storage::disk('local')->path($processed[0]));
+        try {
+            $this->assertStringContainsString('Judul sebelum disimpan', $zip->getFromName('word/document.xml'));
+        } finally {
+            $zip->close();
+        }
+    }
+
+    public function test_upload_preview_uses_archive_mode_and_handles_conversion_failure_and_retry(): void
+    {
+        $file = $this->wordUpload('<w:p><w:r><w:t>${qr_code}</w:t></w:r></w:p>');
+        $payload = ['file_dokumen' => $file, 'submit_mode' => 'internal'];
+        $this->conversionStatus = 503;
+        $this->postJson(route('dokumen.preview-upload'), $payload)->assertStatus(503);
+        $this->assertSame([], Storage::disk('local')->allFiles('pdf_cache'));
+        $this->conversionStatus = 200;
+        $this->postJson(route('dokumen.preview-upload'), $payload)
+            ->assertOk()->assertHeaderMissing('X-Document-Review')->assertHeader('X-Preview-Warnings', '');
+        $this->assertSame(0, Document::count());
+        $processed = Storage::disk('local')->allFiles('temp_processed');
+        $zip = new \ZipArchive;
+        foreach ($processed as $path) {
+            $zip->open(Storage::disk('local')->path($path));
+            $this->assertFalse($zip->locateName('simpel/qr-overlay.json'));
+            $this->assertStringContainsString('${qr_code}', $zip->getFromName('word/document.xml'));
+            $zip->close();
+        }
+    }
+
+    public function test_upload_preview_validates_file_and_permission_without_creating_records(): void
+    {
+        $this->postJson(route('dokumen.preview-upload'), [
+            'file_dokumen' => UploadedFile::fake()->createWithContent('rusak.docx', 'not a document'),
+        ])->assertUnprocessable()->assertJsonValidationErrors('file_dokumen');
+        Http::assertNothingSent();
+        $this->actingAs($this->verifier)->postJson(route('dokumen.preview-upload'), [
+            'file_dokumen' => $this->wordUpload(),
+        ])->assertForbidden();
+        $this->assertSame(0, Document::count());
+    }
+
+    public function test_legacy_doc_upload_preview_cleans_conversion_workspace_without_saving_version(): void
+    {
+        $converted = $this->wordUpload();
+        $temporaryDirectory = null;
+        $normalizer = \Mockery::mock(WordDocumentNormalizer::class)->makePartial()->shouldAllowMockingProtectedMethods();
+        $normalizer->shouldReceive('convertDocToDocx')->once()->andReturnUsing(function ($source, $output, $profile) use ($converted, &$temporaryDirectory) {
+            $temporaryDirectory = dirname($output);
+
+            return copy($converted->getRealPath(), $output.'/source.docx');
+        });
+        app()->instance(WordDocumentNormalizer::class, $normalizer);
+        $this->postJson(route('dokumen.preview-upload'), [
+            'submit_mode' => 'internal',
+            'file_dokumen' => UploadedFile::fake()->createWithContent('lama.DOC', hex2bin('d0cf11e0a1b11ae1').'legacy'),
+        ])->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertNotNull($temporaryDirectory);
+        $this->assertDirectoryDoesNotExist($temporaryDirectory);
+        $this->assertSame(0, DocumentVersion::count());
+    }
+
+    public function test_internal_archive_is_persisted_without_submission_controls_or_review_receipt(): void
+    {
+        $this->post(route('dokumen.store'), [
+            'judul' => 'Arsip rapat unit', 'document_type_id' => $this->type->id,
+            'submit_mode' => 'internal', 'verifikator_ids' => [999999],
+            'ajukan_langsung' => 1,
+            'file_dokumen' => $this->wordUpload('<w:p><w:r><w:t>${qr_code} ${nomor_surat}</w:t></w:r></w:p>'),
+        ])->assertSessionHasNoErrors();
+        $document = Document::latest('id')->firstOrFail();
+        $this->assertSame(Document::STATUS_ARSIP_INTERNAL, $document->status);
+        $this->assertNull($document->workflow_template_id);
+        $this->assertSame(0, $document->verifications()->count());
+
+        $this->get(route('dokumen.show', $document))->assertOk()
+            ->assertSee('Arsip Internal Unit')
+            ->assertDontSee('Ajukan ke Verifikator')
+            ->assertDontSee('FORMAT NOMOR TEMPLATE')
+            ->assertDontSee('Alur &amp; Timeline Status')
+            ->assertDontSee('Tandai variabel')
+            ->assertDontSee('Status Dokumen: Draft / Dalam Proses');
+        $this->getJson(route('dokumen.preview-pdf', $document))->assertOk()
+            ->assertHeaderMissing('X-Document-Review')->assertHeader('X-Preview-Warnings', '');
+        $processed = Storage::disk('local')->allFiles('temp_processed');
+        $this->assertCount(1, $processed);
+        $zip = new \ZipArchive;
+        $zip->open(Storage::disk('local')->path($processed[0]));
+        try {
+            $this->assertFalse($zip->locateName('simpel/qr-overlay.json'));
+            $this->assertStringContainsString('${qr_code} ${nomor_surat}', $zip->getFromName('word/document.xml'));
+        } finally {
+            $zip->close();
+        }
+        $this->postJson(route('dokumen.ajukan', $document), ['ajukan_langsung' => 1])->assertForbidden();
+        $this->post(route('dokumen.upload-versi', $document), ['file_dokumen' => $this->wordUpload()])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(Document::STATUS_ARSIP_INTERNAL, $document->fresh()->status);
+
+        $this->actingAs($this->verifier)->get(route('dokumen.index', ['folder' => $this->type->id]))
+            ->assertOk()->assertSee('Arsip rapat unit')->assertSee('Arsip Internal Unit');
+        $this->get(route('arsip.index', ['tahun' => now()->year]))
+            ->assertOk()->assertSee('Arsip rapat unit')->assertSee('Arsip Internal Unit')
+            ->assertDontSee('Bukti pengesahan belum tercatat')->assertDontSee('Belum bernomor');
+        $this->get(route('arsip.show', $document))->assertRedirect(route('dokumen.show', $document));
+        $otherUnit = Unit::create(['nama' => 'Unit lain', 'kode' => 'LAIN', 'urutan' => 2]);
+        $outsider = User::factory()->create(['unit_id' => $otherUnit->id, 'is_active' => true]);
+        $this->actingAs($outsider)->get(route('dokumen.show', $document))->assertForbidden();
+        $this->get(route('arsip.index'))->assertOk()->assertDontSee('Arsip rapat unit');
+        $this->get(route('arsip.show', $document))->assertForbidden();
+    }
+
+    public function test_previous_internal_choice_in_session_recovers_archive_status_permanently(): void
+    {
+        $document = $this->upload();
+        $this->withSession(['document_submission.'.$document->id => ['submit_mode' => 'internal']])
+            ->get(route('dokumen.show', $document))->assertOk()->assertDontSee('Ajukan ke Verifikator');
+        $this->assertSame(Document::STATUS_ARSIP_INTERNAL, $document->fresh()->status);
+        $this->get(route('dokumen.show', $document))->assertOk()->assertSee('Arsip Internal Unit');
+    }
+
+    public function test_excel_object_can_be_uploaded_and_replaced_without_losing_document_contents(): void
+    {
+        $upload = $this->excelObjectUpload();
+        $document = $this->upload($upload);
+        $original = $document->currentVersion;
+        $this->assertSame(file_get_contents($upload->getRealPath()), Storage::disk('local')->get($original->file_path));
+        $this->review($document);
+
+        $replacement = $this->excelObjectUpload($this->excelWorkbookBytes([
+            'xl/worksheets/sheet1.xml' => '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>456</v></c></row></sheetData></worksheet>',
+        ]));
+        $this->post(route('dokumen.upload-versi', $document), ['file_dokumen' => $replacement])->assertSessionHasNoErrors();
+        $version = $document->fresh()->currentVersion;
+        $this->assertSame($original->id, $version->id);
+        $this->assertSame(file_get_contents($replacement->getRealPath()), Storage::disk('local')->get($version->file_path));
+        $this->review($document);
+    }
+
+    public function test_legacy_picture_object_is_normalized_and_original_is_retained_until_replacement(): void
+    {
+        $upload = $this->legacyObjectUpload();
+        $originalBytes = file_get_contents($upload->getRealPath());
+        $document = $this->upload($upload);
+        $version = $document->currentVersion;
+        $this->assertSame($originalBytes, Storage::disk('local')->get($version->file_path.'.original.docx'));
+        $this->assertNotSame($originalBytes, Storage::disk('local')->get($version->file_path));
+        $this->assertStringNotContainsString(DocumentVersion::OLE_PREVIEW_NOTICE, $version->getRawOriginal('catatan') ?? '');
+        $version->update(['catatan' => 'Catatan user '.DocumentVersion::OLE_PREVIEW_NOTICE]);
+        $this->get(route('dokumen.show', $document))->assertOk()->assertSee('Catatan user')->assertDontSee(DocumentVersion::OLE_PREVIEW_NOTICE);
+        $this->review($document);
+
+        $this->post(route('dokumen.upload-versi', $document), ['file_dokumen' => $this->wordUpload()])->assertSessionHasNoErrors();
+        Storage::disk('local')->assertMissing($version->file_path.'.original.docx');
+        $this->get(route('dokumen.show', $document))->assertOk()->assertDontSee(DocumentVersion::OLE_PREVIEW_NOTICE);
     }
 
     public function test_only_the_proposer_can_rename_a_draft_or_revision_from_the_preview(): void

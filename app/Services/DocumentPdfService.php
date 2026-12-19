@@ -173,7 +173,17 @@ class DocumentPdfService
     {
         $process = new Process([$this->libreOfficeBinary(), self::profileArgument($profile), ...$arguments]);
         if (PHP_OS_FAMILY === 'Windows') {
-            $process->setEnv(['SAL_DISABLESKIA' => '1', 'MAX_CONCURRENCY' => '1']);
+            // Artisan's development server may omit TEMP and TMP from its
+            // child environment. LibreOffice needs a writable temp directory
+            // even when an isolated user profile has been supplied.
+            $temporaryDirectory = dirname($profile);
+            File::ensureDirectoryExists($temporaryDirectory);
+            $process->setEnv([
+                'SAL_DISABLESKIA' => '1',
+                'MAX_CONCURRENCY' => '1',
+                'TEMP' => $temporaryDirectory,
+                'TMP' => $temporaryDirectory,
+            ]);
         }
         $process->setTimeout((int) config('documents.conversion_timeout'));
 

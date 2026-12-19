@@ -11,6 +11,8 @@ class DocumentVersion extends Model
 {
     use HasFactory, FixesSqlServerDates;
 
+    public const OLE_PREVIEW_NOTICE = 'Objek lama dengan gambar pratinjau diubah menjadi gambar biasa. Berkas asli disimpan. Periksa kembali posisi dan isi gambar sebelum mengajukan.';
+
     protected $fillable = [
         'document_id', 'versi', 'file_path', 'file_pdf_path',
         'file_name', 'file_size', 'uploaded_by', 'catatan', 'is_current',
@@ -24,6 +26,18 @@ class DocumentVersion extends Model
             'is_current' => 'boolean',
             'versi' => 'integer',
         ];
+    }
+
+    public function getCatatanAttribute(?string $value): ?string
+    {
+        // Older drafts may contain the automatically appended normalization notice.
+        if ($value !== null && str_ends_with($value, self::OLE_PREVIEW_NOTICE)) {
+            $note = trim(substr($value, 0, -strlen(self::OLE_PREVIEW_NOTICE)));
+
+            return $note === '' ? null : $note;
+        }
+
+        return $value;
     }
 
     public function document()

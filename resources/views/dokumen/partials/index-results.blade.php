@@ -37,6 +37,8 @@
                             </div>
                             @if($doc->currentVersion && in_array($doc->status, $finalStatuses, true))
                                 <a href="{{ route('dokumen.download-pdf', $doc) }}" class="btn btn-secondary btn-sm" aria-label="Unduh PDF resmi {{ $doc->judul }}">Unduh PDF</a>
+                            @elseif($doc->currentVersion && $doc->isInternalArchive())
+                                <a href="{{ route('dokumen.download-pdf', $doc) }}" class="btn btn-secondary btn-sm" aria-label="Unduh PDF arsip {{ $doc->judul }}">Unduh PDF</a>
                             @endif
                         </div>
                     </li>

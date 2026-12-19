@@ -63,12 +63,13 @@ class DocumentService
                 $user = auth()->user();
 
                 $isRahasia = $data['is_rahasia'] ?? false;
+                $internalArchive = ($data['submit_mode'] ?? 'ajukan') === 'internal';
                 $document = Document::create([
                     'judul' => $data['judul'],
                     'document_type_id' => $data['document_type_id'],
                     'unit_id' => $data['unit_id'] ?? $user->unit_id,
                     'pengusul_id' => $user->id,
-                    'workflow_template_id' => $data['workflow_template_id'] ?? null,
+                    'workflow_template_id' => $internalArchive ? null : ($data['workflow_template_id'] ?? null),
                     'perihal' => $data['perihal'] ?? null,
                     'keterangan' => $data['keterangan'] ?? null,
                     'is_rahasia' => $isRahasia,
@@ -78,7 +79,7 @@ class DocumentService
                     // publikasi() setelah dokumen final & sah. Ini juga jadi dasar "Arsip Internal
                     // Unit": dokumen yang tidak pernah diajukan ke verifikator tetap 'terbatas' selamanya.
                     'visibility_scope' => 'terbatas',
-                    'status' => Document::STATUS_DRAFT,
+                    'status' => $internalArchive ? Document::STATUS_ARSIP_INTERNAL : Document::STATUS_DRAFT,
                 ]);
                 $documentId = $document->id;
 
@@ -86,7 +87,7 @@ class DocumentService
                     $this->storeNormalizedVersion($document, $file, $normalized, $data['catatan'] ?? 'Upload awal');
                 }
 
-                AuditLog::catat('upload_draft', "Dokumen baru dibuat: {$document->judul}", $document);
+                AuditLog::catat($document->isInternalArchive() ? 'upload_arsip_internal' : 'upload_draft', "Dokumen baru dibuat: {$document->judul}", $document);
 
                 return $document;
             });
@@ -117,11 +118,12 @@ class DocumentService
     {
         $storageFile = $normalized['file'];
         $storedName = $normalized['stored_name'];
+        $objectsFlattened = $normalized['objects_flattened'] ?? false;
 
-        return DB::transaction(function () use ($document, $file, $storageFile, $storedName, $catatan, $uploadedById, $fromOnlyOffice) {
+        return DB::transaction(function () use ($document, $file, $storageFile, $storedName, $catatan, $uploadedById, $fromOnlyOffice, $objectsFlattened) {
             $lockedDocument = Document::whereKey($document->id)->lockForUpdate()->firstOrFail();
             abort_unless(
-                in_array($lockedDocument->status, [Document::STATUS_DRAFT, Document::STATUS_REVISI], true),
+                in_array($lockedDocument->status, [Document::STATUS_DRAFT, Document::STATUS_ARSIP_INTERNAL, Document::STATUS_REVISI], true),
                 409,
                 'Dokumen tidak lagi dapat disunting karena statusnya telah berubah.'
             );
@@ -139,9 +141,10 @@ class DocumentService
             abort_unless($path, 503, 'Berkas belum dapat disimpan. Coba lagi atau hubungi administrator.');
 
             try {
-                // Preserve the uploaded DOC alongside its normalized DOCX for traceability.
-                if (strtolower($file->getClientOriginalExtension()) === 'doc') {
-                    abort_unless(Storage::disk('local')->put($path.'.original.doc', file_get_contents($file->getRealPath())), 503, 'Berkas asli belum dapat disimpan. Coba lagi.');
+                // Keep the original whenever normalization changes the uploaded bytes.
+                $originalExtension = strtolower($file->getClientOriginalExtension());
+                if ($originalExtension === 'doc' || $objectsFlattened) {
+                    abort_unless(Storage::disk('local')->put($path.'.original.'.$originalExtension, file_get_contents($file->getRealPath())), 503, 'Berkas asli belum dapat disimpan. Coba lagi.');
                 }
                 $attributes = [
                     'document_id' => $document->id,
@@ -160,12 +163,16 @@ class DocumentService
                     // Keep the previous source until the database commits successfully.
                     DB::afterCommit(function () use ($previousPath) {
                         try {
-                            Storage::disk('local')->delete([$previousPath, $previousPath.'.original.doc']);
+                            Storage::disk('local')->delete([$previousPath, $previousPath.'.original.doc', $previousPath.'.original.docx']);
                         } catch (Throwable $exception) {
                             report($exception);
                         }
                     });
-                    AuditLog::catat('ganti_berkas_draft', "Berkas versi {$version->versi} yang belum diajukan diganti: {$document->judul}", $document);
+                    if ($lockedDocument->isInternalArchive()) {
+                        AuditLog::catat('ganti_berkas_arsip', "Berkas arsip versi {$version->versi} diperbarui: {$document->judul}", $document);
+                    } else {
+                        AuditLog::catat('ganti_berkas_draft', "Berkas versi {$version->versi} yang belum diajukan diganti: {$document->judul}", $document);
+                    }
                 } else {
                     $lockedDocument->versions()->update(['is_current' => false]);
                     $version = DocumentVersion::create($attributes);
@@ -178,7 +185,7 @@ class DocumentService
 
                 return $version;
             } catch (Throwable $e) {
-                Storage::disk('local')->delete([$path, $path.'.original.doc']);
+                Storage::disk('local')->delete([$path, $path.'.original.doc', $path.'.original.docx']);
                 throw $e;
             }
         });

@@ -14,6 +14,7 @@ class Document extends Model
 
     // Status constants
     const STATUS_DRAFT          = 'draft';
+    const STATUS_ARSIP_INTERNAL = 'arsip_internal';
     const STATUS_DIAJUKAN       = 'diajukan';
     const STATUS_VERIFIKASI     = 'dalam_verifikasi';
     const STATUS_REVISI         = 'revisi';
@@ -152,6 +153,7 @@ class Document extends Model
 
     // Helpers
     public function isDraft(): bool        { return $this->status === self::STATUS_DRAFT; }
+    public function isInternalArchive(): bool { return $this->status === self::STATUS_ARSIP_INTERNAL; }
     public function isRevisi(): bool       { return $this->status === self::STATUS_REVISI; }
     public function isVerifikasi(): bool   { return in_array($this->status, [self::STATUS_DIAJUKAN, self::STATUS_VERIFIKASI]); }
     public function isMenungguTtd(): bool  { return $this->status === self::STATUS_MENUNGGU_TTD; }
@@ -160,7 +162,7 @@ class Document extends Model
     public function isDitarik(): bool      { return $this->status === self::STATUS_DITARIK; }
     public function isArchived(): bool     { return $this->status === self::STATUS_DIARSIPKAN; }
     public function isDitolakTtd(): bool   { return $this->status === self::STATUS_DITOLAK_TTD; }
-    public function isLocked(): bool       { return !in_array($this->status, [self::STATUS_DRAFT, self::STATUS_REVISI, self::STATUS_DITOLAK_TTD]); }
+    public function isLocked(): bool       { return !in_array($this->status, [self::STATUS_DRAFT, self::STATUS_ARSIP_INTERNAL, self::STATUS_REVISI, self::STATUS_DITOLAK_TTD]); }
 
     /**
      * Pengecekan hak akses user terhadap dokumen berdasarkan visibility_scope & unit.
@@ -244,6 +246,7 @@ class Document extends Model
     {
         return [
             self::STATUS_DRAFT          => 'Draft',
+            self::STATUS_ARSIP_INTERNAL => 'Arsip Internal Unit',
             self::STATUS_DIAJUKAN       => 'Diajukan',
             self::STATUS_VERIFIKASI     => 'Dalam Verifikasi',
             self::STATUS_REVISI         => 'Perlu Revisi',
@@ -261,6 +264,7 @@ class Document extends Model
     {
         return [
             self::STATUS_DRAFT          => 'gray',
+            self::STATUS_ARSIP_INTERNAL => 'indigo',
             self::STATUS_DIAJUKAN       => 'blue',
             self::STATUS_VERIFIKASI     => 'yellow',
             self::STATUS_REVISI         => 'orange',

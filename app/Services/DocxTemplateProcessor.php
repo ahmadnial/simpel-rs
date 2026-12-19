@@ -47,7 +47,7 @@ class DocxTemplateProcessor
         }
         $qrValue = $signature ? route('public.verify', $signature->qr_token) : 'DOKUMEN DRAFT - BELUM DISAHKAN. Bukan bukti pengesahan.';
         $applyStyleCompatibility = $pdfOverlay && config('documents.renderer') !== 'onlyoffice';
-        $key = hash('sha256', 'template-v12|'.(int) $applyStyleCompatibility.'|'.hash_file('sha256', $source).'|'.json_encode([$values, $qrValue, $markers, $pdfOverlay], JSON_THROW_ON_ERROR));
+        $key = hash('sha256', 'template-v12|'.($document->isInternalArchive() ? 'archive|' : '').(int) $applyStyleCompatibility.'|'.hash_file('sha256', $source).'|'.json_encode([$values, $qrValue, $markers, $pdfOverlay], JSON_THROW_ON_ERROR));
         $directory = Storage::disk('local')->path('temp_processed');
         if (! is_dir($directory) && ! File::makeDirectory($directory, 0755, true, true) && ! is_dir($directory)) {
             throw new \RuntimeException('Direktori salinan dokumen tidak dapat dibuat.');
@@ -75,7 +75,8 @@ class DocxTemplateProcessor
             while ($zip->locateName('word/media/'.$imageName) !== false) {
                 $imageName = 'simpel-'.$imageName;
             }
-            foreach ($this->parts($zip) as $part) {
+            // An internal archive preserves the uploaded content without preparing TTE variables.
+            foreach ($document->isInternalArchive() ? [] : $this->parts($zip) as $part) {
                 $dom = $this->xml($zip->getFromName($part));
                 $xpath = new DOMXPath($dom);
                 $namespace = $dom->documentElement->namespaceURI;

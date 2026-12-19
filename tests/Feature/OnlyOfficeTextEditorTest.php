@@ -55,6 +55,17 @@ class OnlyOfficeTextEditorTest extends TestCase
             ->assertDontSee('Edit Web (OnlyOffice)');
     }
 
+    public function test_internal_archive_editor_remains_editable_without_submission_instruction(): void
+    {
+        [$user, $document] = $this->fixture();
+        $document->update(['status' => Document::STATUS_ARSIP_INTERNAL]);
+
+        $this->actingAs($user)->get(route('onlyoffice.editor', $document))
+            ->assertOk()
+            ->assertSee('kembali ke detail arsip')
+            ->assertDontSee('sebelum mengajukan dokumen');
+    }
+
     public function test_edit_action_stays_visible_when_the_editor_is_disabled(): void
     {
         [$user, $document] = $this->fixture();

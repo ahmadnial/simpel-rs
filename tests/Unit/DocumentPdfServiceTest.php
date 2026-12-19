@@ -54,6 +54,27 @@ class DocumentPdfServiceTest extends TestCase
         $this->assertSame('-env:UserInstallation=file://server/share/test%20profile', DocumentPdfService::profileArgument('//server/share/test profile'));
     }
 
+    public function test_windows_office_process_has_a_writable_temporary_directory_independent_of_server_environment(): void
+    {
+        if (PHP_OS_FAMILY !== 'Windows') {
+            $this->markTestSkipped('Windows LibreOffice process environment.');
+        }
+
+        $service = new class extends DocumentPdfService
+        {
+            public function libreOfficeBinary(): string
+            {
+                return 'soffice.com';
+            }
+        };
+        $directory = Storage::disk('local')->path('office-work');
+        $process = $service->officeProcess($directory.'/profile', ['--headless']);
+
+        $this->assertDirectoryExists($directory);
+        $this->assertSame($directory, $process->getEnv()['TEMP']);
+        $this->assertSame($directory, $process->getEnv()['TMP']);
+    }
+
     public function test_same_input_is_converted_once_and_renderer_revision_invalidates_cache(): void
     {
         Http::fake(['*' => Http::response('%PDF-1.4 test PDF', 200)]);

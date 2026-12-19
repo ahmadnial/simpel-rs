@@ -167,7 +167,7 @@
     <div class="document-detail-heading">
         <h1 class="page-title">{{ $document->judul }}</h1>
         <p class="page-subtitle">
-            Pengusul: <strong>{{ $document->pengusul->name }}</strong> ({{ $document->unit->nama }}) &bull;
+            {{ $document->isInternalArchive() ? 'Diunggah oleh' : 'Pengusul' }}: <strong>{{ $document->pengusul->name }}</strong> ({{ $document->unit->nama }}) &bull;
             Dibuat <time datetime="{{ $document->created_at->toAtomString() }}">{{ $document->created_at->format('d/m/Y H:i') }}</time>
         </p>
 
@@ -189,6 +189,9 @@
     </div>
 
     <div class="document-detail-actions">
+        @if($document->isInternalArchive() && $document->currentVersion)
+            <a href="{{ route('dokumen.download-pdf', $document) }}" class="btn btn-secondary btn-sm">Unduh PDF</a>
+        @endif
         @if($document->currentVersion && in_array($document->status, [\App\Models\Document::STATUS_DITANDATANGANI, \App\Models\Document::STATUS_DIPUBLIKASIKAN, \App\Models\Document::STATUS_DIARSIPKAN]))
             <a href="{{ route('dokumen.download-pdf', $document) }}" class="btn btn-primary">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6"/><path d="m9 15 3 3 3-3"/></svg>
@@ -214,10 +217,12 @@
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 Upload ulang
             </a>
+            @unless($document->isInternalArchive())
             <a class="btn btn-primary btn-sm" href="#pengajuan-dokumen">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
                 Ajukan ke Verifikator
             </a>
+            @endunless
         @endcan
     </div>
 </header>
@@ -230,7 +235,7 @@
         <span style="font-family:monospace; font-size:1.05rem; font-weight:700; margin-left:8px">{{ $document->nomor_surat }}</span>
     </div>
 </div>
-@else
+@elseif(!$document->isInternalArchive())
 <div class="alert alert-warning fade-in" style="margin-bottom: var(--space-6); background: #fffbeb; border: 1px solid #fde68a; color: #b45309; display:flex; align-items:center; gap:12px; padding:12px 16px; border-radius:8px;">
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
     <div>
@@ -275,10 +280,10 @@
                 </details>
             @endcan
             <p class="document-preview-filename">{{ $document->currentVersion?->file_name }}</p>
-            <x-naskah-preview :document="$document" :reviewable="auth()->user()->can('update', $document)" />
+            <x-naskah-preview :document="$document" :reviewable="!$document->isInternalArchive() && auth()->user()->can('update', $document)" />
         </div>
 
-        @can('update', $document)
+        @if(!$document->isInternalArchive() && auth()->user()->can('update', $document))
         <div class="card" id="pengajuan-dokumen">
             <div class="card-header"><span class="card-title">Ajukan ke Verifikator</span></div>
         <form method="POST" action="{{ route('dokumen.ajukan', $document) }}">
@@ -352,7 +357,7 @@
             </div>
         </form>
         </div>
-        @endcan
+        @endif
 
         {{-- Detail Meta Card --}}
         <div class="card">
@@ -364,10 +369,12 @@
                     <div style="color:var(--text-muted); font-size:0.78rem">PERIHAL</div>
                     <div style="font-weight:500">{{ $document->perihal ?? '-' }}</div>
                 </div>
+                @unless($document->isInternalArchive())
                 <div>
                     <div style="color:var(--text-muted); font-size:0.78rem">FORMAT NOMOR TEMPLATE</div>
                     <div style="font-family:monospace; color:var(--brand-700)">{{ $document->documentType->format_nomor }}</div>
                 </div>
+                @endunless
                 <div style="grid-column: span 2">
                     <div style="color:var(--text-muted); font-size:0.78rem">KETERANGAN / CATATAN</div>
                     <div>{{ $document->keterangan ?? 'Tidak ada keterangan tambahan.' }}</div>
@@ -385,7 +392,7 @@
                 @csrf
                 <div class="form-group">
                     <label for="catatan_revisi" class="form-label">Catatan perubahan</label>
-                    <input type="text" name="catatan" id="catatan_revisi" class="form-control" placeholder="mis: Memperbaiki tata bahasa pasal 3 sesuai arahan verifikator">
+                    <input type="text" name="catatan" id="catatan_revisi" class="form-control" placeholder="{{ $document->isInternalArchive() ? 'Contoh: Memperbarui isi dokumen' : 'mis: Memperbaiki tata bahasa pasal 3 sesuai arahan verifikator' }}">
                 </div>
                 <div class="form-group">
                     <label class="form-label">Pilih File Baru (.docx atau .doc)</label>
@@ -443,6 +450,7 @@
     <div style="display:flex; flex-direction:column; gap: var(--space-6)">
 
         {{-- Timeline Status --}}
+        @unless($document->isInternalArchive())
         <div class="card">
             <div class="card-header">
                 <span class="card-title">Alur & Timeline Status</span>
@@ -566,6 +574,7 @@
                 @endif
             </div>
         </div>
+        @endunless
 
         {{-- Audit Log --}}
         <div class="card">

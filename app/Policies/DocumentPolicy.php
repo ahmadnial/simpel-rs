@@ -24,11 +24,11 @@ class DocumentPolicy
 
     public function update(User $user, Document $document): bool
     {
-        return $document->pengusul_id === $user->id && in_array($document->status, [Document::STATUS_DRAFT, Document::STATUS_REVISI]);
+        return $document->pengusul_id === $user->id && in_array($document->status, [Document::STATUS_DRAFT, Document::STATUS_ARSIP_INTERNAL, Document::STATUS_REVISI]);
     }
 
     public function delete(User $user, Document $document): bool
     {
-        return $document->pengusul_id === $user->id && $document->isDraft();
+        return $document->pengusul_id === $user->id && ($document->isDraft() || $document->isInternalArchive());
     }
 }

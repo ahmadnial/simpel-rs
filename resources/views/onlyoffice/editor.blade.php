@@ -40,7 +40,7 @@
         </div>
         @if($onlyofficeConfig['editorConfig']['mode'] === 'edit')
             <div style="color:var(--text-muted); font-size:0.78rem">
-                Klik Simpan di editor, lalu kembali ke detail dan periksa pratinjau terbaru sebelum mengajukan dokumen.
+                {{ $document->isInternalArchive() ? 'Klik Simpan di editor, lalu kembali ke detail arsip.' : 'Klik Simpan di editor, lalu kembali ke detail dan periksa pratinjau terbaru sebelum mengajukan dokumen.' }}
             </div>
         @endif
     </div>

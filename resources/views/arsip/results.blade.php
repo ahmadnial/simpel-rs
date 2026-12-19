@@ -53,8 +53,12 @@
                                 <span class="archive-document-title">{{ $document->judul }}</span>
                                 <ul class="archive-document-meta" aria-label="Informasi dokumen">
                                     <li>{{ $document->documentType?->nama ?? 'Jenis belum tercatat' }}</li>
-                                    <li @class(['archive-document-number' => $document->nomor_surat])>{{ $document->nomor_surat ?: 'Belum bernomor' }}</li>
-                                    @if($document->tanggal_surat)
+                                    @if(!$document->isInternalArchive())
+                                        <li @class(['archive-document-number' => $document->nomor_surat])>{{ $document->nomor_surat ?: 'Belum bernomor' }}</li>
+                                    @endif
+                                    @if($document->isInternalArchive())
+                                        <li><time datetime="{{ $document->created_at->toDateString() }}">{{ $document->created_at->translatedFormat('d M Y') }}</time></li>
+                                    @elseif($document->tanggal_surat)
                                         <li><time datetime="{{ $document->tanggal_surat->toDateString() }}">{{ $document->tanggal_surat->translatedFormat('d M Y') }}</time></li>
                                     @endif
                                 </ul>
@@ -65,7 +69,7 @@
                                     <dd><x-archive-visibility-badge :scope="$document->visibility_scope" /></dd>
                                 </dl>
                                 <span @class(['archive-signature', 'archive-signature-valid' => $document->signature_exists])>
-                                    {{ $document->signature_exists ? 'Disahkan' : 'Bukti pengesahan belum tercatat' }}
+                                    {{ $document->isInternalArchive() ? 'Arsip Internal Unit' : ($document->signature_exists ? 'Disahkan' : 'Bukti pengesahan belum tercatat') }}
                                 </span>
                             </div>
                             <span class="archive-document-arrow" aria-hidden="true">
