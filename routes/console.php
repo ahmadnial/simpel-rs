@@ -28,3 +28,26 @@ Artisan::command('documents:prune-previews', function () {
 })->purpose('Hapus cache pratinjau yang berumur lebih dari tujuh hari');
 
 Schedule::command('documents:prune-previews')->dailyAt('03:30')->withoutOverlapping();
+
+Artisan::command('database-backup:monitor', function (\App\Services\DatabaseBackupStatus $backup) {
+    if (!config('database-backup.enabled')) {
+        return;
+    }
+    $warning = $backup->warning($backup->read());
+    $key = 'database-backup:last-warning';
+    if (!$warning) {
+        \Illuminate\Support\Facades\Cache::forget($key);
+        return;
+    }
+    if (\Illuminate\Support\Facades\Cache::get($key) === $warning) {
+        return;
+    }
+    \Illuminate\Support\Facades\Log::warning($warning);
+    \Illuminate\Support\Facades\Notification::send(
+        \App\Models\User::role('super_admin')->where('is_active', true)->get(),
+        new \App\Notifications\DatabaseBackupWarning($warning)
+    );
+    \Illuminate\Support\Facades\Cache::put($key, $warning, now()->addDay());
+})->purpose('Pantau backup database dan beri tahu superadmin jika bermasalah');
+
+Schedule::command('database-backup:monitor')->everyFifteenMinutes()->withoutOverlapping();

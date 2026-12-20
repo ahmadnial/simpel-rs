@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\AdminController;
+use App\Http\Controllers\Admin\DatabaseBackupController;
 use App\Http\Controllers\Admin\DocumentTypeController;
 use App\Http\Controllers\Admin\UnitController;
 use App\Http\Controllers\Admin\UserController;
@@ -142,6 +143,8 @@ Route::middleware(['auth'])->group(function () {
     // Admin
     Route::prefix('admin')->name('admin.')->middleware('role:super_admin')->group(function () {
         Route::get('/', [AdminController::class, 'index'])->name('index');
+        Route::get('backup-database', [DatabaseBackupController::class, 'index'])->name('backup.index');
+        Route::post('backup-database', [DatabaseBackupController::class, 'store'])->middleware('throttle:1,15,database-backup')->name('backup.store');
         Route::resource('units', UnitController::class);
         Route::resource('users', UserController::class);
 

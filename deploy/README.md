@@ -1,5 +1,8 @@
 # Rilis perbaikan dokumen melalui Git
 
+Untuk pemasangan backup database harian SQL Server, ikuti
+[panduan backup database](database-backup/README.md).
+
 Pembaruan frontend 14 November 2026 memakai Node 24 dan lockfile baru. Jalankan
 `./deploy/build-frontend.sh` untuk build berikutnya; skrip memilih runtime SIMPEL
 di VM, membangun ke staging, dan mempertahankan aset lama. Lihat

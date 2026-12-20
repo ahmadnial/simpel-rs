@@ -1,0 +1,17 @@
+[Unit]
+Description=SIMPEL-RS SQL Server database backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=simpel-backup
+Group=simpel-backup
+UMask=0077
+EnvironmentFile=/etc/simpel-rs-backup.env
+ExecStart=/usr/bin/python3 /opt/simpel-rs-backup/backup.py
+TimeoutStartSec=6h
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true

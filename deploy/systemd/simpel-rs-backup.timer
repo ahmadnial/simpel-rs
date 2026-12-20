@@ -1,0 +1,11 @@
+[Unit]
+Description=Check database backup schedule and manual requests
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+Persistent=true
+AccuracySec=1s
+Unit=simpel-rs-backup.service
+
+[Install]
+WantedBy=timers.target
