@@ -49,12 +49,17 @@ def sql_identifier(value):
 
 
 def sql(query):
+    server_certificate = os.getenv("BACKUP_SQL_SERVER_CERTIFICATE")
     command = [
         os.getenv("BACKUP_SQLCMD", "/opt/mssql-tools18/bin/sqlcmd"),
         "-S", os.environ["BACKUP_SQL_SERVER"],
         "-U", os.environ["BACKUP_SQL_USER"],
-        "-d", "master", "-N", "-b", "-x", "-l", "30", "-t", "0",
+        "-d", "master", "-Ns" if server_certificate else "-Nm", "-b", "-x", "-l", "30", "-t", "0",
     ]
+    if server_certificate:
+        if not Path(server_certificate).is_file():
+            raise RuntimeError("File sertifikat TLS SQL Server tidak tersedia")
+        command.extend(["-J", server_certificate])
     if not os.getenv("SQLCMDPASSWORD"):
         raise RuntimeError("SQLCMDPASSWORD belum dikonfigurasi")
     # Credentials stay in the service environment, outside arguments and logs.
@@ -135,6 +140,9 @@ def backup(state):
     database = os.environ["BACKUP_DATABASE"]
     if not re.fullmatch(r"[A-Za-z0-9_-]+", database):
         raise RuntimeError("Nama database backup tidak valid")
+    certificate = os.getenv("BACKUP_ENCRYPTION_CERTIFICATE")
+    if not certificate:
+        raise RuntimeError("Sertifikat enkripsi backup belum dikonfigurasi")
     root = mounted_root("BACKUP_PRIMARY_MOUNT")
     secondary = mounted_root("BACKUP_SECONDARY_MOUNT") if os.getenv("BACKUP_SECONDARY_MOUNT") else None
     if secondary is not None and root.stat().st_dev == secondary.stat().st_dev:
@@ -150,9 +158,7 @@ def backup(state):
     options = ["COPY_ONLY", "CHECKSUM", "STOP_ON_ERROR"]
     if os.getenv("BACKUP_COMPRESSION", "1") == "1":
         options.append("COMPRESSION")
-    certificate = os.getenv("BACKUP_ENCRYPTION_CERTIFICATE")
-    if certificate:
-        options.append(f"ENCRYPTION (ALGORITHM = AES_256, SERVER CERTIFICATE = {sql_identifier(certificate)})")
+    options.append(f"ENCRYPTION (ALGORITHM = AES_256, SERVER CERTIFICATE = {sql_identifier(certificate)})")
     try:
         sql(f"BACKUP DATABASE {sql_identifier(database)} TO DISK = {server_path} WITH " + ", ".join(options) + ";")
         sql(f"RESTORE VERIFYONLY FROM DISK = {server_path} WITH CHECKSUM, STOP_ON_ERROR;")
@@ -174,7 +180,7 @@ def backup(state):
             if re.fullmatch(re.escape(database) + r"_\d{8}T\d{6}_[a-f0-9]{12}\.partial", entry.name):
                 if entry.is_file() and time.time() - entry.stat().st_mtime > 7 * 86400:
                     entry.unlink()
-    return {"file": target.name, "size": size, "secondary": secondary is not None}
+    return {"file": target.name, "size": size, "secondary": secondary is not None, "encryption": "AES-256"}
 
 
 def schedule_day(at):

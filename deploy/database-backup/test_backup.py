@@ -88,15 +88,40 @@ class BackupTests(unittest.TestCase):
                 raise RuntimeError("verification failed")
 
         with patch.dict("os.environ", {"BACKUP_DATABASE": "sivera", "BACKUP_SQL_DIRECTORY": r"D:\SQLBackups",
-                                      "BACKUP_SECONDARY_MOUNT": ""}), \
+                                      "BACKUP_SECONDARY_MOUNT": "", "BACKUP_ENCRYPTION_CERTIFICATE": "SimpelRsBackupEncryption"}), \
              patch.object(backup, "mounted_root", return_value=self.root), \
              patch.object(backup, "ensure_space"), patch.object(backup, "now", return_value=self.clock), \
              patch.object(backup, "sql", side_effect=execute) as sql:
             with self.assertRaises(RuntimeError):
                 backup.backup({})
             self.assertIn("COPY_ONLY", sql.call_args_list[0].args[0])
+            self.assertIn("ENCRYPTION (ALGORITHM = AES_256", sql.call_args_list[0].args[0])
             self.assertIn("RESTORE VERIFYONLY", sql.call_args_list[1].args[0])
             self.assertEqual(list(self.root.iterdir()), [previous])
+
+    def test_backup_requires_encryption_certificate(self):
+        with patch.dict("os.environ", {"BACKUP_DATABASE": "sivera", "BACKUP_ENCRYPTION_CERTIFICATE": ""}), \
+             patch.object(backup, "sql") as sql:
+            with self.assertRaisesRegex(RuntimeError, "Sertifikat enkripsi"):
+                backup.backup({})
+            sql.assert_not_called()
+
+    def test_tls_pin_uses_strict_encryption(self):
+        certificate = self.root / "server.pem"
+        certificate.touch()
+        with patch.dict("os.environ", {
+            "BACKUP_SQL_SERVER": "db.test",
+            "BACKUP_SQL_USER": "backup",
+            "SQLCMDPASSWORD": "example",
+            "BACKUP_SQL_SERVER_CERTIFICATE": str(certificate),
+        }), patch.object(backup.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            backup.sql("SELECT 1")
+            command = run.call_args.args[0]
+            self.assertIn("-Ns", command)
+            self.assertIn("-J", command)
+            self.assertIn(str(certificate), command)
+            self.assertNotIn("example", command)
 
 
 if __name__ == "__main__":

@@ -43,6 +43,7 @@
                     <tbody>
                         <tr><th>Backup terakhir terverifikasi</th><td>{{ $formatDate($last['at'] ?? null) }}</td></tr>
                         <tr><th>Ukuran</th><td>{{ $formatSize($last['size'] ?? null) }}</td></tr>
+                        <tr><th>Enkripsi</th><td>{{ $last['encryption'] ?? '—' }}</td></tr>
                         <tr><th>Salinan kedua</th><td>{{ isset($last['secondary']) ? ($last['secondary'] ? 'Terverifikasi' : 'Belum dikonfigurasi') : '—' }}</td></tr>
                         <tr><th>Jadwal harian berikutnya</th><td>{{ $formatDate($next) }}</td></tr>
                     </tbody>

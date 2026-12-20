@@ -27,11 +27,48 @@ Rujukan [izin backup](https://learn.microsoft.com/en-us/sql/t-sql/statements/bac
 dan [izin validasi](https://learn.microsoft.com/en-us/sql/t-sql/statements/restore-statements-verifyonly-transact-sql).
 COPY_ONLY mempertahankan differential base backup yang sudah dikelola DBA.
 
-Jika SQL Server mendukung backup encryption, siapkan sertifikat backup AES-256
-dan simpan sertifikat beserta private key terpisah secara aman untuk restore.
-Isi BACKUP_ENCRYPTION_CERTIFICATE. Jika belum tersedia, gunakan penyimpanan
-terenkripsi dengan ACL privat. BACKUP_COMPRESSION=0 dapat dipakai jika edisi
-SQL Server tidak mendukung kompresi.
+Backup wajib memakai enkripsi native AES-256 SQL Server. DBA menjalankan
+[query provisioning](provision-backup.sql) dengan password yang dibuat sendiri
+untuk menyiapkan login, sertifikat, dan ekspor private key. Simpan sertifikat
+beserta private key terenkripsi dan password pemulihan di lokasi terpisah yang
+aman. Isi BACKUP_ENCRYPTION_CERTIFICATE=SimpelRsBackupEncryption.
+BACKUP_COMPRESSION=0 dapat dipakai jika edisi SQL Server tidak mendukung kompresi.
+
+Sertifikat enkripsi backup berbeda dari sertifikat TLS koneksi SQL Server.
+Jika TLS menggunakan sertifikat internal, DBA dapat memberikan sertifikat
+publik server yang sudah diverifikasi melalui jalur terpisah. Pasang file
+read-only milik root di `/etc/simpel-rs-backup/sqlserver-tls.pem`, lalu isi
+`BACKUP_SQL_SERVER_CERTIFICATE` dengan path tersebut. sqlcmd ODBC 18 mencocokkan
+sertifikat server dengan file melalui opsi -Ns -J dan tetap mewajibkan koneksi
+terenkripsi. Alternatifnya pasang CA tepercaya dan gunakan hostname sesuai SAN.
+
+### Penyimpanan production di VM aplikasi
+
+Volume `/mnt/simpel-rs-db-backup` telah disiapkan sebagai filesystem tersendiri
+24 GiB di VM 192.168.10.13. NFSv4.2 hanya diizinkan dari SQL Server 192.168.10.8.
+DBA memasang export di server SQL Server (bukan di VM aplikasi).
+
+```sh
+sudo apt-get install nfs-common
+sudo install -d -o root -g root -m 0755 /var/opt/mssql/backup
+sudo install -d -o root -g root -m 0700 /var/opt/mssql/backup/simpel-rs
+sudo mount -t nfs -o vers=4.2,proto=tcp,hard,nolock 192.168.10.13:/ /var/opt/mssql/backup/simpel-rs
+mountpoint /var/opt/mssql/backup/simpel-rs
+sudo -u mssql touch /var/opt/mssql/backup/simpel-rs/.simpel-mount-test
+sudo -u mssql rm /var/opt/mssql/backup/simpel-rs/.simpel-mount-test
+```
+
+Setelah berhasil, daftarkan mount tersebut di /etc/fstab server SQL.
+
+```text
+192.168.10.13:/ /var/opt/mssql/backup/simpel-rs nfs rw,vers=4.2,proto=tcp,hard,nolock,_netdev,nofail 0 0
+```
+
+Path BACKUP_SQL_DIRECTORY=/var/opt/mssql/backup/simpel-rs menunjuk ke
+filesystem BACKUP_PRIMARY_MOUNT=/mnt/simpel-rs-db-backup di VM. Ukur hasil
+backup terkompresi pertama untuk memastikan kapasitas retensi. Untuk Google
+Drive, salin hanya file .bak yang telah diverifikasi. File sudah terenkripsi
+AES-256; jangan unggah private key dan password pemulihan ke lokasi yang sama.
 
 ## 2. Pasang runner di VM
 
